@@ -205,8 +205,15 @@ func TestUIToolsCarryPanelLinks(t *testing.T) {
 	var list struct {
 		Result struct {
 			Tools []struct {
-				Name string         `json:"name"`
-				Meta map[string]any `json:"_meta"`
+				Name        string         `json:"name"`
+				Title       string         `json:"title"`
+				Meta        map[string]any `json:"_meta"`
+				InputSchema struct {
+					Required []string `json:"required"`
+				} `json:"inputSchema"`
+				Annotations struct {
+					ReadOnly bool `json:"readOnlyHint"`
+				} `json:"annotations"`
 			} `json:"tools"`
 		} `json:"result"`
 	}
@@ -226,6 +233,16 @@ func TestUIToolsCarryPanelLinks(t *testing.T) {
 			t.Fatalf("unexpected tool %s", tool.Name)
 		}
 		seen[tool.Name] = true
+		entryPoint, hasEntryPoint := tool.Meta["openai/ui"]
+		if tool.Name == "list_releases" {
+			wantEntryPoint := map[string]any{"entrypoints": []any{map[string]any{"type": "global"}}}
+			if !reflect.DeepEqual(entryPoint, wantEntryPoint) || tool.Title != "Releases" ||
+				!tool.Annotations.ReadOnly || len(tool.InputSchema.Required) != 0 {
+				t.Fatalf("invalid dashboard entry point: %+v", tool)
+			}
+		} else if hasEntryPoint {
+			t.Fatalf("%s must not declare an entry point: %v", tool.Name, entryPoint)
+		}
 		if uri == "" {
 			if _, has := tool.Meta["ui"]; has {
 				t.Fatalf("%s must not link a panel: %v", tool.Name, tool.Meta)

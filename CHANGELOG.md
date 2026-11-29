@@ -10,6 +10,13 @@ Each release on GitHub also lists every commit and the issues it closed.
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-11-29
+
+### Added
+
+- Open the Releases dashboard from Claude's Artifacts page and pin it to the
+  sidebar on eligible accounts ([#52](https://github.com/ArtemD/agent-fileserver/issues/52)).
+
 ## [0.8.0] - 2026-11-27
 
 ### Added
@@ -282,7 +289,8 @@ Each release on GitHub also lists every commit and the issues it closed.
   passwords, per-agent keys administered from the host, and hardened
   containers.
 
-[Unreleased]: https://github.com/ArtemD/agent-fileserver/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/ArtemD/agent-fileserver/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/ArtemD/agent-fileserver/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/ArtemD/agent-fileserver/compare/v0.7.1...v0.8.0
 [0.7.1]: https://github.com/ArtemD/agent-fileserver/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/ArtemD/agent-fileserver/compare/v0.6.1...v0.7.0

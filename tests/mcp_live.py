@@ -1168,7 +1168,15 @@ class MCPLive(unittest.TestCase):
               "an unknown ui:// resource was not refused")
 
     def test_33_tools_list_links_panels(self):
-        tools = {tool["name"]: tool for tool in self.rpc("tools/list").get("tools", [])}
+        legacy = self.rpc("tools/list")
+        status, modern = self.rpc_20260728("tools/list", {})
+        check(status == 200 and isinstance(modern.get("result"), dict),
+              "sessionless tools/list failed")
+        for protocol, result in (("legacy", legacy), ("2026-07-28", modern["result"])):
+            tools = {tool["name"]: tool for tool in result.get("tools", [])}
+            self.check_panel_tool_metadata(tools, protocol)
+
+    def check_panel_tool_metadata(self, tools, protocol):
         release, releases, upload = list(self.UI_URIS)
         linked = {"publish_files": release, "publish_archive": release, "release_info": release,
                   "set_expiry": release, "set_password": release, "remove_password": release,
@@ -1182,6 +1190,14 @@ class MCPLive(unittest.TestCase):
             meta = tools[name].get("_meta") or {}
             check("ui" not in meta and "ui/resourceUri" not in meta,
                   "tool must not be linked to a panel: " + name)
+        entry_points = {name: tool["_meta"]["openai/ui"] for name, tool in tools.items()
+                        if "openai/ui" in (tool.get("_meta") or {})}
+        check(entry_points == {"list_releases": {"entrypoints": [{"type": "global"}]}},
+              protocol + " tools/list must mark only the releases dashboard as a global entry point")
+        dashboard = tools["list_releases"]
+        check(dashboard.get("title") == "Releases" and not dashboard["inputSchema"].get("required")
+              and dashboard["annotations"].get("readOnlyHint") is True,
+              protocol + " dashboard entry point must be labelled, read-only and take empty arguments")
 
     def test_34_upload_from_computer_validates_and_publishes_nothing(self):
         limit = self.tool("server_info", {})["upload"]["max_bytes"]
@@ -1341,6 +1357,13 @@ class MCPLive(unittest.TestCase):
               and json.loads(content[0].get("text", "{}")).get("account") == self.tag
               and self.key not in json.dumps(called),
               "sessionless tools/call without initialize failed")
+        status, opened = self.rpc_20260728(
+            "tools/call", {"name": "list_releases", "arguments": {}}, name="list_releases")
+        result = opened.get("result") or {}
+        content = result.get("content") or [{}]
+        check(status == 200 and result.get("resultType") == "complete" and not result.get("isError")
+              and isinstance(json.loads(content[0].get("text", "{}")).get("releases"), list),
+              "dashboard did not open with empty arguments and no session")
         for method, params in (("tools/call", {"name": "server_info", "arguments": {}}),
                                ("initialize", {"protocolVersion": "2026-07-28", "capabilities": {},
                                                "clientInfo": {"name": "mcp-live", "version": "1"}})):

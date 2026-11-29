@@ -54,7 +54,12 @@ func uiToolMeta(name string) mcp.Meta {
 	if !ok {
 		return nil
 	}
-	return mcp.Meta{"ui": map[string]any{"resourceUri": uri}, "ui/resourceUri": uri}
+	meta := mcp.Meta{"ui": map[string]any{"resourceUri": uri}, "ui/resourceUri": uri}
+	if name == "list_releases" {
+		// Claude reads this entry point to offer the dashboard in Artifacts.
+		meta["openai/ui"] = map[string]any{"entrypoints": []map[string]string{{"type": "global"}}}
+	}
+	return meta
 }
 
 type uiPanel struct {

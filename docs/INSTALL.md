@@ -142,6 +142,14 @@ for some tools: a release card, a releases dashboard and an upload panel
 resources, so a rebuild (`docker compose up -d --build --wait`) is the upgrade.
 Each user is asked once in Claude to allow the app.
 
+On an eligible Claude web account, the connected Fileserver's **Releases**
+tile appears in [Artifacts](https://claude.ai/artifacts) and can be pinned to
+the sidebar. This needs the unified Claude experience (chat and Cowork together)
+and Claude's rollout of [app entry points](https://claude.com/docs/connectors/building/mcp-apps/entry-points).
+After upgrading, open [your connectors](https://claude.ai/customize/connectors/yours),
+select Fileserver, then choose **⋯ → Refresh tools list** and reload Artifacts.
+If your account doesn't have the tile, ask Claude to list your releases in chat.
+
 Operator notes:
 
 - The panels use the base URL from `FSERVER_DOMAIN` (`https://FSERVER_DOMAIN`).

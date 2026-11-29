@@ -222,6 +222,8 @@ This adds no route and no management surface: a panel is data returned over
   MCP tools through the host with the user's connector key, so authentication,
   audit, rate limits and validation are the same as for an agent's call. The key
   never enters the panel.
+- Opening the Releases dashboard from Claude's Artifacts page uses the same
+  authenticated, account-scoped `list_releases` call as opening it from chat.
 - Panels render tool data as text only (no `innerHTML`, no `eval`, no inline
   event attributes) and use a URL from a result only when it is under the base
   URL. No external script, font or image is loaded. The host's sandbox, not the

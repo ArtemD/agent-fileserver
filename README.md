@@ -190,6 +190,12 @@ allow the app. Clients without MCP Apps get the same text results as before.
 Every panel is built and tested for phones too: it fits a small screen without
 sideways scrolling, and buttons and fields are sized for a finger.
 
+**Open Releases without a prompt.** On eligible Claude web accounts, open
+[Artifacts](https://claude.ai/artifacts), choose the **Releases** tile for your
+Fileserver connector and pin it to the sidebar. If the tile is missing after an
+upgrade, refresh the connector's tools list. You can also ask Claude to list
+your releases. See [setup and eligibility](docs/INSTALL.md#panels-in-the-chat).
+
 Where panels show: regular Claude chats on the web, desktop and mobile. Claude
 Code and agent-mode sessions (Claude working with its own file and shell tools)
 call the tools as text and show no panel, even with the same connector; there

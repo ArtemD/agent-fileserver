@@ -73,9 +73,11 @@ policy is missing or malformed.
 resources (MIME type `text/html;profile=mcp-app`, `_meta.ui` with
 `prefersBorder`, `clipboardWrite` and the upload panel's `csp.connectDomains`),
 the `resources` capability, `_meta.ui.resourceUri` (and the deprecated flat key)
-on exactly the linked tools, that composing a panel inlines the bridge and
-styles and injects the base URL JSON-encoded, `upload_from_computer` (valid
-options, invalid ones refused with a hint, nothing changed), and the CORS
+on exactly the linked tools, that only the read-only `list_releases` with no
+required arguments declares a global entry point, that composing a panel
+inlines the bridge and styles and injects the base URL JSON-encoded,
+`upload_from_computer` (valid options, invalid ones refused with a hint,
+nothing changed), and the CORS
 behaviour of `/_upload`: the `OPTIONS` preflight, the headers on every response,
 no `Access-Control-Allow-Credentials`, management keys still refused, and
 `/mcp` still strict about `Origin`.
@@ -182,7 +184,8 @@ list, read, change or delete them. Shared helper: `tests/mcp_fixture.py`.
 
 - `mcp_live.py` also checks the panels over Caddy: `resources/list` and
   `resources/read` for the three `ui://` resources with their metadata, the
-  `_meta.ui.resourceUri` on the linked tools, `upload_from_computer` (valid and
+  `_meta.ui.resourceUri` on the linked tools and the Releases entry point on
+  both legacy and current MCP revisions, `upload_from_computer` (valid and
   invalid options), and CORS on `/_upload` through the real edge: a preflight
   `OPTIONS` answered without a ticket, and a cross-origin `PUT` with a ticket
   (`Origin` set to a foreign value) that publishes and returns
@@ -191,7 +194,8 @@ list, read, change or delete them. Shared helper: `tests/mcp_fixture.py`.
   no `initialize`, the version and client capabilities in `_meta`, and the
   `Mcp-Method`/`Mcp-Name` headers. `server/discover` must offer 2026-07-28
   next to 2025-06-18 and advertise `io.modelcontextprotocol/ui`; `tools/list`
-  keeps its panel links, `tools/call` works without a session, and a request
+  keeps its panel links, `tools/call` works without a session (including opening
+  Releases with `{}`), and a request
   without its `_meta` version or with the removed handshake is refused.
   Through the same edge it walks a confirmation: `delete_release` and
   `remove_password` ask and a decline changes nothing, an update in place
@@ -210,6 +214,12 @@ through Caddy. They cover discovery, manifest and Markdown agreement, the
 legacy handshake, authenticated access, and a publish retried with identical
 inputs by a client declaring neither Skills nor Apps. That retry must
 return one release and retain its expiry.
+
+To check Claude's own launcher, connect a test server to an eligible Claude web
+account. Follow [Refresh tools list](INSTALL.md#panels-in-the-chat), open
+Artifacts, then open and pin **Releases**. Open the pinned tile and confirm the
+dashboard lists only the test account's releases. This host-side check is
+separate from the live protocol and mock browser suites.
 
 ## Panel browser tests (no running stack needed)
 

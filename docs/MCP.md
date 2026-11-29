@@ -335,6 +335,12 @@ Each linked tool carries `_meta.ui.resourceUri` (and the deprecated flat
 `ui/resourceUri` key that some hosts still read). The panel is a `resources/read`
 of that `ui://` URI, MIME type `text/html;profile=mcp-app`.
 
+`list_releases` has the title **Releases** and declares Claude's
+[global entry point](https://claude.com/docs/connectors/building/mcp-apps/entry-points)
+as `_meta["openai/ui"].entrypoints: [{"type":"global"}]`. An eligible Claude
+host opens the dashboard from Artifacts by calling the same read-only tool with
+`{}`. Other clients can continue opening it from the tool call.
+
 | Resource | Shown for | Content |
 |---|---|---|
 | `ui://agent-fileserver/release.html` | `publish_files`, `publish_archive`, `release_info`, `set_expiry`, `set_password`, `remove_password` | Release card: link with copy and open, access, size, dates, and expiry with *Keep 30 days*, *1 year* and *forever* buttons that call `set_expiry` |

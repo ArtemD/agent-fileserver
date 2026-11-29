@@ -226,8 +226,12 @@ func (a *apiServer) newMCPHandler() (http.Handler, error) {
 		" With token, clients that support it ask the user to confirm the replacement first."
 	add := func(name, description string, schema any, readOnly, destructive, idempotent bool) {
 		openWorld := name == "publish_files" || name == "publish_archive" || name == "remove_password" || name == "begin_upload"
-		server.AddTool(&mcp.Tool{Name: name, Description: description, InputSchema: schema, Meta: uiToolMeta(name),
-			Annotations: &mcp.ToolAnnotations{ReadOnlyHint: readOnly, DestructiveHint: &destructive, IdempotentHint: idempotent, OpenWorldHint: &openWorld}},
+		tool := &mcp.Tool{Name: name, Description: description, InputSchema: schema, Meta: uiToolMeta(name),
+			Annotations: &mcp.ToolAnnotations{ReadOnlyHint: readOnly, DestructiveHint: &destructive, IdempotentHint: idempotent, OpenWorldHint: &openWorld}}
+		if name == "list_releases" {
+			tool.Title = "Releases"
+		}
+		server.AddTool(tool,
 			func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 				return a.mcpCall(context.WithValue(ctx, mcpCallKey{}, req), name, req.Params.Arguments), nil
 			})
