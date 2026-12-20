@@ -195,10 +195,13 @@ list, read, change or delete them. Shared helper: `tests/mcp_fixture.py`.
   `Mcp-Method`/`Mcp-Name` headers. `server/discover` must offer 2026-07-28
   next to 2025-06-18 and advertise `io.modelcontextprotocol/ui`; `tools/list`
   keeps its panel links, `tools/call` works without a session (including opening
-  Releases with `{}`), and a request
-  without its `_meta` version or with the removed handshake is refused.
+  Releases with `{}`), and a request without its `_meta` version or with the
+  removed handshake is refused. Missing or mismatched method and name headers
+  must return HTTP 400 and -32020. Tests check cache fields, stable tool and
+  resource order, exactly three panels plus the skill, and integer arguments.
+  Go race tests mix discovery with all four legacy handshakes on one server.
   Through the same edge it walks a confirmation: `delete_release` and
-  `remove_password` ask and a decline changes nothing, an update in place
+  `remove_password` ask and a decline or cancellation changes nothing, an update in place
   waits for acceptance, a policy change makes an accepted old form ask again,
   and an accepted delete removes the release. A delayed ticket cannot update
   a changed release. After fresh confirmation, the same idempotency key works

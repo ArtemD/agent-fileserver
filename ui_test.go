@@ -46,6 +46,9 @@ func uiListResources(t *testing.T, f apiFixture) map[string]uiResourceEntry {
 			out[r.URI] = r
 		}
 	}
+	if len(seen) != len(uiAllURIs)+1 || !seen[publishSkillURI] {
+		t.Fatalf("unexpected resource inventory: %v", seen)
+	}
 	return out
 }
 

@@ -14,6 +14,13 @@ the shared, in-process publisher; the release core is never routed publicly.
   (`Mcp-Session-Id`). Capabilities: `tools`, `resources` and the MCP Apps
   extension `io.modelcontextprotocol/ui`. MCP 2026-07-28 discovery also
   advertises the optional [publishing skill](#publishing-skill).
+- For 2026-07-28 requests, send `MCP-Protocol-Version: 2026-07-28` and
+  `Mcp-Method` matching the request method. For `tools/call` and
+  `resources/read`, also send `Mcp-Name` matching the tool name or resource
+  URI. Missing or mismatched method or name headers return HTTP 400 and
+  JSON-RPC error -32020. MCP cache hints do not override HTTP `no-store`.
+- Send integer arguments as plain JSON integers (for example, `30`, not
+  `30.0` or `3e1`). The server decodes the original JSON arguments.
 - Key header (one of):
   - `Authorization: Bearer YOUR_AGENT_KEY`
   - `X-Auth-Token: YOUR_AGENT_KEY` — for hosts that reserve `Authorization` for

@@ -1114,6 +1114,7 @@ class MCPLive(unittest.TestCase):
         "ui://agent-fileserver/releases.html": "releases",
         "ui://agent-fileserver/upload.html": "upload",
     }
+    SKILL_URI = "skill://publish-release/SKILL.md"
     UI_MIME = "text/html;profile=mcp-app"
     UI_MARKERS = ("__FSERVER_BASE_URL__", "/*FSERVER:BRIDGE*/", "/*FSERVER:BASE_CSS*/")
     UI_ORIGIN = re.compile(r"https?://[^/\"'\s]+\Z")
@@ -1122,9 +1123,10 @@ class MCPLive(unittest.TestCase):
     def test_32_ui_resources_list_and_read(self):
         listed = self.rpc("resources/list").get("resources")
         check(isinstance(listed, list), "missing resources/list entries")
-        listed = [r for r in listed if str(r.get("uri", "")).startswith("ui://")]
-        check({r.get("uri") for r in listed} == set(self.UI_URIS)
-              and len(listed) == len(self.UI_URIS), "resources/list did not include the three ui:// panels")
+        expected = set(self.UI_URIS) | {self.SKILL_URI}
+        check({r.get("uri") for r in listed} == expected and len(listed) == len(expected),
+              "resources/list must contain exactly the three panels and the publishing skill")
+        listed = [r for r in listed if r["uri"] in self.UI_URIS]
         bases = set()
         for entry in listed:
             uri = entry["uri"]
@@ -1212,7 +1214,8 @@ class MCPLive(unittest.TestCase):
             "label": self.tag + "-panel", "spa": True, "password": "panel-password-1",
             "expires_in_days": 3})
         check(options.get("max_bytes") == limit, "upload_from_computer rejected valid options")
-        self.tool_error("upload_from_computer", {"expires_in_days": 3651})
+        for days in (3.0, 3.5, 3651):
+            self.tool_error("upload_from_computer", {"expires_in_days": days})
         self.tool_error("upload_from_computer", {"password": "short"})
         self.tool_error("upload_from_computer", {"token": "x"})
         self.tool_error("upload_from_computer", {"bearer": "x"})
@@ -1305,7 +1308,8 @@ class MCPLive(unittest.TestCase):
         self.tool("delete_release", {"token": token})
         self.releases.discard(token)
 
-    def rpc_20260728(self, method, params, *, name=None, with_meta=True, elicit=False, apps=True):
+    def rpc_20260728(self, method, params, *, name=None, with_meta=True, elicit=False, apps=True,
+                     method_header=None):
         """One sessionless MCP 2026-07-28 request through Caddy: no initialize,
         version and capabilities in _meta, Mcp-Method/Mcp-Name headers. With
         elicit the client declares that it can show the user a form."""
@@ -1325,16 +1329,50 @@ class MCPLive(unittest.TestCase):
                               "method": method, "params": params}).encode()
         headers = {"Content-Type": "application/json",
                    "Accept": "application/json, text/event-stream",
-                   "MCP-Protocol-Version": "2026-07-28", "Mcp-Method": method}
+                   "MCP-Protocol-Version": "2026-07-28",
+                   "Mcp-Method": method if method_header is None else method_header}
         if name:
             headers["Mcp-Name"] = name
         status, response_headers, body = self.request("/mcp", "POST", body=message, headers=headers)
         check("mcp-session-id" not in response_headers, "2026-07-28 request created a session")
+        check(response_headers.get("cache-control") in ("no-store", "no-store, no-transform"),
+              "sessionless MCP response must not be stored by HTTP caches")
         check("access-control-allow-origin" not in response_headers, "unexpected MCP CORS")
         try:
             return status, json.loads(body)
         except ValueError:
             raise LiveFailure("2026-07-28 MCP returned invalid JSON") from None
+
+    def test_41_discovery_cache_and_headers(self):
+        panel = next(iter(self.UI_URIS))
+        for method, params, name, scope in (
+                ("server/discover", {}, None, "public"),
+                ("tools/list", {}, None, "public"),
+                ("resources/list", {}, None, "public"),
+                ("resources/read", {"uri": self.SKILL_URI}, self.SKILL_URI, "private"),
+                ("resources/read", {"uri": panel}, panel, "public"),
+                ("skills/list", {}, None, "private"),
+                ("skills/get", {"uri": self.SKILL_URI}, None, "private")):
+            status, reply = self.rpc_20260728(method, params, name=name)
+            result = reply.get("result") or {}
+            check(status == 200 and result.get("resultType") == "complete"
+                  and type(result.get("ttlMs")) is int and result["ttlMs"] == 0
+                  and result.get("cacheScope") == scope, "unexpected cache metadata: " + method)
+            if method in ("tools/list", "resources/list"):
+                field, key = ("tools", "name") if method == "tools/list" else ("resources", "uri")
+                ids = [item[key] for item in result[field]]
+                again, repeated = self.rpc_20260728(method, {})
+                check(again == 200 and ids == [item[key] for item in repeated["result"][field]]
+                      and len(ids) == len(set(ids)), "unstable or duplicate entries: " + method)
+                if field == "resources":
+                    check(set(ids) == set(self.UI_URIS) | {self.SKILL_URI}, "wrong sessionless resource set")
+
+        for method, name in (("", "server_info"), ("tools/list", "server_info"),
+                             ("tools/call", None), ("tools/call", "list_releases")):
+            status, reply = self.rpc_20260728("tools/call", {"name": "server_info", "arguments": {}},
+                                               name=name, method_header=method)
+            check(status == 400 and (reply.get("error") or {}).get("code") == -32020 and "result" not in reply,
+                  "missing or mismatched MCP header was not refused")
 
     def test_38_sessionless_2026_07_28_protocol(self):
         status, discover = self.rpc_20260728("server/discover", {})
@@ -1385,7 +1423,7 @@ class MCPLive(unittest.TestCase):
             check(status == 200 and error.get("code") == -32601 and method in error.get("message", "")
                   and "result" not in reply, "legacy Skills method did not return method not found")
 
-        uri = "skill://publish-release/SKILL.md"
+        uri = self.SKILL_URI
         extension = "io.modelcontextprotocol/skills"
         for method, params, name in (
                 ("server/discover", {}, None),
@@ -1464,12 +1502,14 @@ class MCPLive(unittest.TestCase):
             check(asked.get("resultType") == "input_required" and asked.get("requestState")
                   and "elicitation/create" in request and view["url"] in request,
                   "no confirmation request through Caddy: " + tool)
-            declined = self.confirm_call(tool, {"token": token}, {"action": "decline"}, asked["requestState"])
-            error = json.loads((declined.get("content") or [{}])[0].get("text", "{}"))
-            check(declined.get("isError") is True and error.get("error") == "cancelled: the user did not confirm"
-                  and error.get("hint"), "declined confirmation did not refuse: " + tool)
-            check(self.tool("release_info", {"token": token}).get("protected") is True,
-                  "declined " + tool + " changed the release")
+            for action in ("decline", "cancel"):
+                declined = self.confirm_call(tool, {"token": token}, {"action": action}, asked["requestState"])
+                error = json.loads((declined.get("content") or [{}])[0].get("text", "{}"))
+                check(declined.get("resultType") == "complete" and declined.get("isError") is True
+                      and error.get("error") == "cancelled: the user did not confirm" and error.get("hint"),
+                      action + " did not refuse: " + tool)
+                check(self.tool("release_info", {"token": token}).get("protected") is True,
+                      action + " changed the release: " + tool)
         update = self.site_args(token=token)
         asked = self.confirm_call("publish_files", update)
         check(asked.get("resultType") == "input_required", "update in place was not confirmed")

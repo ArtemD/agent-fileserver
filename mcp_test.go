@@ -150,6 +150,50 @@ func mcpPost20260728(t *testing.T, f apiFixture, method, name string, params map
 	return w
 }
 
+func TestMCPDiscoveryIsolation(t *testing.T) {
+	f := testAPI(t)
+	// Share one server across legacy handshakes and modern discovery calls.
+	// Run legacy initialization again after all concurrent requests finish.
+	legacy := func(t *testing.T, version string) {
+		w := mcpPost(t, f, "initialize", map[string]any{"protocolVersion": version, "capabilities": map[string]any{}, "clientInfo": map[string]string{"name": "fixture", "version": "1"}})
+		var reply struct {
+			Result struct {
+				ProtocolVersion string
+				Capabilities    struct{ Extensions map[string]json.RawMessage }
+			}
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &reply); err != nil || w.Code != 200 || reply.Result.ProtocolVersion != version || w.Header().Get("Mcp-Session-Id") != "" {
+			t.Fatalf("legacy %s: %d (%v)", version, w.Code, err)
+		}
+		extensions := reply.Result.Capabilities.Extensions
+		if extensions[skillsExtensionID] != nil || extensions[uiExtensionID] == nil {
+			t.Errorf("unexpected legacy extensions: %v", extensions)
+		}
+	}
+	versions := []string{"2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25"}
+	t.Run("concurrent", func(t *testing.T) {
+		for _, v := range versions {
+			t.Run(v, func(t *testing.T) { t.Parallel(); legacy(t, v) })
+			t.Run("discover", func(t *testing.T) {
+				t.Parallel()
+				w := mcpPost20260728(t, f, "server/discover", "", nil, true)
+				if w.Code != 200 || !strings.Contains(w.Body.String(), skillsExtensionID) {
+					t.Fatalf("modern discovery lost Skills: %d", w.Code)
+				}
+			})
+		}
+	})
+	legacy(t, "2025-06-18")
+}
+
+func TestMCPToolIntegerArguments(t *testing.T) {
+	f := testAPI(t)
+	// Server.AddTool delivers raw JSON to mcpDecode, not the SDK's typed adapter.
+	for _, n := range []string{"30", "30.0", "3e1", "30.5", "3651"} {
+		mcpTool(t, f, "upload_from_computer", map[string]any{"expires_in_days": json.RawMessage(n)}, n != "30")
+	}
+}
+
 func TestMCPSessionless20260728(t *testing.T) {
 	f := testAPI(t)
 	var discover struct {
@@ -227,6 +271,17 @@ func TestMCPSessionless20260728(t *testing.T) {
 		w = mcpPost20260728(t, f, c.method, c.name, params, false)
 		if w.Code != 400 || !strings.Contains(w.Body.String(), `"error"`) || strings.Contains(w.Body.String(), `"result"`) {
 			t.Fatalf("%s without _meta version: %d %s", c.method, w.Code, w.Body)
+		}
+	}
+	// A required tool name must match the body, even for read-only calls.
+	for _, name := range []string{"", "list_releases"} {
+		w = mcpPost20260728(t, f, "tools/call", name, map[string]any{"name": "server_info", "arguments": map[string]any{}}, true)
+		var refused struct {
+			Error  struct{ Code int }
+			Result json.RawMessage
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &refused); err != nil || w.Code != 400 || refused.Error.Code != mcp.CodeHeaderMismatch || len(refused.Result) != 0 {
+			t.Fatalf("wrong Mcp-Name refusal: %d (%v)", w.Code, err)
 		}
 	}
 	// Unauthenticated sessionless calls are refused like any other.
