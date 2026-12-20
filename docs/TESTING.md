@@ -299,7 +299,9 @@ finish.
 
 `.github/workflows/security.yml` runs on push, pull requests and weekly:
 `govulncheck` against the Go version of the Dockerfile build image, and CodeQL
-for Go, Python and the workflows themselves.
+for Go, Python and the workflows themselves. After a builder patch, rebuild
+the service and run `go run golang.org/x/vuln/cmd/govulncheck@v1.9.0 .`
+with the Go version pinned in `Dockerfile`, not just the newest local Go.
 
 `.github/workflows/release.yml` runs on a `vX.Y.Z` tag, or manually on `main`
 with a `version` input: it calls `test.yml`, and only if that passes publishes a

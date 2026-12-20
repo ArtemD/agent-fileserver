@@ -10,6 +10,11 @@ Each release on GitHub also lists every commit and the issues it closed.
 
 ## [Unreleased]
 
+### Security
+
+- Build the Go service with Go 1.27.5 for standard library security fixes
+  ([#62](https://github.com/ArtemD/agent-fileserver/issues/62)).
+
 ## [0.9.0] - 2026-11-29
 
 ### Added
