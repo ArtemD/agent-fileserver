@@ -120,7 +120,7 @@ the key registry read-only, so a compromised service cannot mint keys.
 | Item | Purpose |
 |---|---|
 | `api` container (`agent-fileserver:local`, UID 10001) | MCP service; **no network**, private Unix socket only. The MCP Apps panels (`ui/`) are embedded in its binary, so there is nothing extra to deploy or mount |
-| `caddy` container (`caddy:2.11.7-alpine`, UID 10002) | Public edge; serves `data/public` read-only, routes only `/mcp` and the ticket-only `PUT /_upload` |
+| `caddy` container (`caddy:2.11.9-alpine`, UID 10002) | Public edge; serves `data/public` read-only, routes only `/mcp` and the ticket-only `PUT /_upload` |
 | `admin` (profile, on demand) | Key administration; no network |
 | `init` (one-shot) | Creates host directories with the right owners, then exits |
 | `data/public/` | Immutable public release bytes |

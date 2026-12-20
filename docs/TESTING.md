@@ -108,7 +108,7 @@ selection headers cannot override the authorized root. CI runs it on both Go
 versions using the deployment's pinned Caddy binary. To include it locally:
 
 ```sh
-cid=$(docker create caddy:2.11.7-alpine)
+cid=$(docker create caddy:2.11.9-alpine)
 docker cp "$cid:/usr/bin/caddy" /tmp/fserver-test-caddy
 docker rm "$cid"
 FSERVER_TEST_CADDY_BIN=/tmp/fserver-test-caddy go test -race .

@@ -10,6 +10,12 @@ Each release on GitHub also lists every commit and the issues it closed.
 
 ## [Unreleased]
 
+### Changed
+
+- Update the MCP Go SDK to 1.9.1, x/crypto to 0.62.0, Caddy to 2.11.9
+  and the runtime and init images to Alpine 3.25.1
+  ([#69](https://github.com/ArtemD/agent-fileserver/issues/69)).
+
 ### Security
 
 - Build the Go service with Go 1.27.5 for standard library security fixes

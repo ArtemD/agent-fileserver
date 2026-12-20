@@ -49,7 +49,7 @@ body:
     attributes:
       label: Version
       description: Commit SHA or tag, plus Caddy image if relevant.
-      placeholder: d05e617, caddy:2.11.7-alpine
+      placeholder: d05e617, caddy:2.11.9-alpine
     validations:
       required: true
   - type: textarea

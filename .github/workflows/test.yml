@@ -59,7 +59,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: ${{ matrix.go }}
           cache: true
@@ -68,7 +68,7 @@ jobs:
       - name: Native prerequisites
         run: |
           sudo apt-get update && sudo apt-get install -y brotli
-          cid=$(docker create caddy:2.11.7-alpine)
+          cid=$(docker create caddy:2.11.9-alpine)
           docker cp "$cid:/usr/bin/caddy" "$RUNNER_TEMP/fserver-test-caddy"
           docker rm "$cid"
       - name: Go race tests, vet, format and module verification
@@ -111,7 +111,7 @@ jobs:
           docker compose -f compose.yaml -f compose.direct.yaml config -q
           for mode in proxy direct; do
             docker run --rm -v "$PWD/deploy/caddy:/etc/caddy:ro" --tmpfs /var/log/agent-fileserver \
-              -e FSERVER_DOMAIN -e FSERVER_TRUSTED_PROXIES=172.30.53.1/32 caddy:2.11.7-alpine \
+              -e FSERVER_DOMAIN -e FSERVER_TRUSTED_PROXIES=172.30.53.1/32 caddy:2.11.9-alpine \
               caddy validate --config "/etc/caddy/Caddyfile.$mode" --adapter caddyfile
           done
 
