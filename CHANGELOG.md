@@ -10,6 +10,12 @@ Each release on GitHub also lists every commit and the issues it closed.
 
 ## [Unreleased]
 
+### Fixed
+
+- Start correctly with Windows line endings in the publishing skill. Explain
+  how to publish without Skills and when retries can create duplicate releases
+  ([#70](https://github.com/ArtemD/agent-fileserver/issues/70)).
+
 ### Changed
 
 - Update the MCP Go SDK to 1.9.1, x/crypto to 0.62.0, Caddy to 2.11.9

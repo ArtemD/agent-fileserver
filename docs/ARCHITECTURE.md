@@ -178,7 +178,7 @@ management key can obtain one.
 | Confusion between credentials | Separate formats and routes: tickets are refused on `/mcp`, management keys on `/_upload` |
 | Browsers and CORS | `/_upload` answers CORS for any origin (see below): the ticket is the only credential and there are no cookies, so a page gains nothing `curl` with the same ticket would not. `/mcp` sends no CORS headers and keeps its strict `Origin` check |
 | Corrupt or hostile content | Same validation as MCP publishing: traversal, links, special files, secrets and resource limits are rejected; ZIP is limited to 65,534 entries and has no ZIP64 |
-| Duplicate publishes on retry | The idempotency key from `begin_upload` is honoured: a repeat returns the earlier release, a changed payload conflicts (409) |
+| Duplicate publishes on retry | For 24 hours the same agent key and idempotency key identify one publish. An exact retry returns the active release; a changed payload conflicts (409). A different agent key has separate records. |
 
 The API container still has `network_mode: none`: it never fetches URLs, and the
 upload arrives through the Unix socket like MCP does.

@@ -326,12 +326,14 @@
     setPhase("ready");
   }
 
+  var retryHint = "Try again within 24 hours with the same agent key. If the key changed, 24 hours have passed or you’re unsure, ask the agent to list your releases first.";
+
   function cancel() {
     var sent = s.phase === "uploading";
     s.run++;
     if (s.xhr) { try { s.xhr.abort(); } catch (e) { /* already done */ } s.xhr = null; }
     if (sent) {
-      return fail("Upload stopped. Publication may have completed.", "Try again to finish or retrieve the result using the same upload key and settings. It cannot publish twice. You can also ask the agent to list your releases before starting another upload.");
+      return fail("Upload stopped. Publication may have completed.", retryHint);
     }
     s.notice = "Upload cancelled before sending. Nothing was uploaded.";
     setPhase("ready");
@@ -379,7 +381,7 @@
     });
     work.catch(function (e) {
       if (run !== s.run || (e && e.message === "cancelled")) { return; }
-      if (e && e.__from === "host") { return fail("Could not start the upload", "The host did not answer. Retrying is safe: the same upload key is reused, so it cannot publish twice."); }
+      if (e && e.__from === "host") { return fail("Could not start the upload", retryHint); }
       fail("Could not read the file", "The file may have moved or changed. Choose it again, or try again if it is still in place.");
     });
   }
@@ -409,7 +411,7 @@
     xhr.onerror = function () {
       if (!live()) { return; }
       s.xhr = null;
-      fail("Upload failed: network error", "The connection dropped or the server could not be reached. Try again: the same upload key is reused, so a retry cannot publish the file twice.");
+      fail("Upload failed: network error", retryHint);
     };
     xhr.onabort = function () { if (live()) { s.xhr = null; } };
     xhr.onload = function () {
@@ -419,7 +421,7 @@
       try { body = JSON.parse(xhr.responseText); } catch (e) { body = null; }
       if (xhr.status >= 200 && xhr.status < 300) {
         if (body && typeof body === "object" && typeof body.token === "string") { return done(body); }
-        return fail("Upload finished but the reply was unreadable", "Try again: the same upload key is reused, so the server returns the existing release instead of a duplicate.");
+        return fail("Upload finished but the reply was unreadable", retryHint);
       }
       var msg = body && typeof body.error === "string" ? body.error : "Upload failed (status " + xhr.status + ")";
       fail(msg, body && typeof body.hint === "string" ? body.hint : "Try again. If it keeps failing, tell the agent.");

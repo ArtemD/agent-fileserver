@@ -16,7 +16,7 @@ own server over **remote MCP**, and get back a fresh, unguessable URL to share.
 - Links **expire after 60 days** by default (operator setting); an agent can keep one longer with `set_expiry`.
 - List, inspect, download (≤ 1 MiB), delete, and set/reset/remove passwords.
   Downloads finish building before reporting success. Cancelling an upload
-  after sending may leave a published release; the panel offers a safe retry.
+  after sending may leave a published release; the panel offers **Try again**.
 - **Panels in Claude:** a release card, a releases dashboard and an upload panel where you drop a file from your own computer ([details](#panels-in-the-chat)).
 - Docker Compose: Caddy serves bytes; a sandboxed Go service (no network) handles MCP on a private Unix socket.
 - No database, analytics, uploaded code execution or directory listing.
@@ -249,8 +249,11 @@ bzip2, 7z and rar are refused with a clear error. When a publish is
 refused, the error names the offending file and reason and includes a `hint`
 with the next step for the agent ([errors](docs/MCP.md#errors)).
 
-Every publish needs an `idempotency_key`; retries reuse the same key and exact
-payload. A publish creates a new URL unless it passes `token`: then the content
+Every publish needs an `idempotency_key`. To retry within 24 hours, use the
+same agent key, idempotency key, bytes and options. With a different agent
+key, after 24 hours or if unsure, check `list_releases` first to avoid a duplicate.
+
+A publish creates a new URL unless it passes `token`: then the content
 of that release is replaced and its link stays the same (a single-file release
 keeps its exact URL when the file name stays the same).
 More: [MCP reference](docs/MCP.md#update-a-release-in-place).

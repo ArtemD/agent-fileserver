@@ -67,6 +67,7 @@ func apiErrorDetail(w http.ResponseWriter, status int, id, msg, entry, reason st
 }
 
 const (
+	hintSkills = "Skills require MCP 2026-07-28. If unavailable, use the publishing tools directly."
 	hintServer = "This is a server-side problem, not an error in your request. Retry once; if it happens again, " +
 		"stop and tell the server owner, quoting request_id."
 	hintNothingPublished = " Nothing was published, so retrying with the same idempotency_key and bytes is safe."
@@ -141,7 +142,7 @@ var errorHints = map[string]string{
 		"or its agent key was revoked. Call begin_upload again and run the curl command it returns unchanged, including the Authorization header.",
 	"expected one JSON-RPC request object":                            "Send exactly one JSON-RPC 2.0 request object per HTTP POST. This is an MCP client problem, not a problem with your content.",
 	"expected one JSON-RPC request object; batches are not supported": "Send one JSON-RPC 2.0 request object per HTTP POST instead of an array; this server does not accept batches.",
-	"MCP busy; retry with the same arguments and idempotency key":     "Too many MCP calls are running at once. Wait a few seconds and repeat the same call; publish retries with the same idempotency_key cannot create duplicates.",
+	"MCP busy; retry with the same arguments and idempotency key":     "Too many MCP calls are running at once. Wait a few seconds and repeat the same call; for publish retries within 24 hours, keep the same agent key, idempotency_key, bytes and options.",
 	"MCP request exceeds encoded archive and JSON overhead limit": "The tool call is too large to publish inline. Call begin_upload with the file's size and sha256, " +
 		"then PUT the raw file with the returned curl command.",
 	"missing authenticated request": hintServer,
@@ -198,7 +199,7 @@ var errorHints = map[string]string{
 	// Publishing.
 	"publish attempt limit reached": "This agent key used all publish attempts for the window (server_info publish_limit and publish_window_seconds); " +
 		"failed attempts count too. Wait for the window to pass, and fix the cause of earlier failures before retrying.",
-	"publisher busy; retry with the same key and bytes":                    "Another publish is running. Wait a few seconds and retry with the same idempotency_key and identical bytes; this cannot create a duplicate.",
+	"publisher busy; retry with the same key and bytes":                    "Another publish is running. Wait a few seconds and retry within 24 hours using the same agent key, idempotency_key, bytes and options.",
 	"publisher busy; retry with a new ticket and the same idempotency_key": "Another publish is running." + hintNewTicket + " Use the same idempotency_key and the same file.",
 	"another upload is in progress; call begin_upload again later":         "Only one upload runs at a time. Wait until it finishes." + hintNewTicket,
 	"too many pending uploads; use or let them expire (30 minutes)": "The server holds at most upload.max_pending_tickets unused tickets (server_info). " +

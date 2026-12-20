@@ -211,9 +211,12 @@ never use `-k`.
 
 The publishing skill tests also run in Go and in `tests/mcp_live.py`
 through Caddy. They cover discovery, manifest and Markdown agreement, the
-legacy handshake, authenticated access, and a publish retried with identical
-inputs by a client declaring neither Skills nor Apps. That retry must
-return one release and retain its expiry.
+legacy method refusals and fallback instructions, authenticated access, and
+a publish retried with identical inputs by a client declaring neither
+Skills nor Apps. That retry must
+return one release and retain its expiry. Go tests check LF and CRLF line
+endings, rejected malformed skill headers and the digest and byte count of
+the original Markdown. The upload panel tests check the 24-hour retry advice.
 
 To check Claude's own launcher, connect a test server to an eligible Claude web
 account. Follow [Refresh tools list](INSTALL.md#panels-in-the-chat), open

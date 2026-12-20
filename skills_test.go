@@ -12,6 +12,32 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 )
 
+func TestPublishSkillEntry(t *testing.T) {
+	const header = "---\nname: publish-release\ndescription: \"Publish files\"\n---\n"
+	for _, sep := range []string{"\n", "\r\n"} {
+		raw := strings.ReplaceAll(header+"# Café\n", "\n", sep)
+		entry, err := publishSkillEntry(raw)
+		if err != nil || entry.Frontmatter["description"] != "Publish files" || len(entry.Resources) != 1 {
+			t.Fatalf("line ending %q: %+v, %v", sep, entry, err)
+		}
+		file := entry.Resources[0]
+		if file.Size != len(raw) || file.Digest != fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(raw))) {
+			t.Fatalf("manifest does not cover original %q bytes", sep)
+		}
+	}
+	for _, bad := range []string{
+		"",
+		strings.Replace(header, "publish-release", "other", 1),
+		strings.Replace(header, "Publish files", "", 1),
+		strings.Replace(header, "\"Publish files\"", "null", 1),
+		strings.TrimSuffix(header, "---\n"),
+	} {
+		if _, err := publishSkillEntry(bad); err == nil {
+			t.Errorf("accepted invalid header %q", bad)
+		}
+	}
+}
+
 func TestMCPPublishSkill(t *testing.T) {
 	f := testAPI(t)
 	modern := func(method, name string, params map[string]any) *httptest.ResponseRecorder {
@@ -79,7 +105,7 @@ func TestMCPPublishSkill(t *testing.T) {
 		t.Fatal("manifest does not match the Markdown resource")
 	}
 	description, err := json.Marshal(entry.Frontmatter["description"])
-	if err != nil || !strings.HasPrefix(content.Text, "---\nname: publish-release\ndescription: "+string(description)+"\n---\n") {
+	if err != nil || !strings.HasPrefix(strings.ReplaceAll(content.Text, "\r\n", "\n"), "---\nname: publish-release\ndescription: "+string(description)+"\n---\n") {
 		t.Fatal("manifest frontmatter does not match the Markdown resource")
 	}
 }
@@ -90,7 +116,8 @@ func TestMCPSkillFallbackAndRefusals(t *testing.T) {
 		"protocolVersion": "2025-06-18", "capabilities": map[string]any{},
 		"clientInfo": map[string]string{"name": "legacy", "version": "1"},
 	})
-	if legacy.Code != 200 || strings.Contains(legacy.Body.String(), skillsExtensionID) {
+	if legacy.Code != 200 || strings.Contains(legacy.Body.String(), skillsExtensionID) ||
+		!strings.Contains(legacy.Body.String(), "use the publishing tools directly") {
 		t.Fatalf("legacy initialize: %d %s", legacy.Code, legacy.Body)
 	}
 	refused := func(w *httptest.ResponseRecorder, code int64, message string) {
@@ -109,8 +136,15 @@ func TestMCPSkillFallbackAndRefusals(t *testing.T) {
 			t.Fatalf("wrong refusal: %d %s (%v)", w.Code, w.Body, err)
 		}
 	}
-	if w := mcpPost(t, f, "skills/list", map[string]any{}); !strings.Contains(w.Body.String(), `"code":-32601`) {
-		t.Fatalf("legacy skill call should be unavailable: %d %s", w.Code, w.Body)
+	for _, method := range []string{"skills/list", "skills/get"} {
+		w := mcpPost(t, f, method, map[string]any{})
+		var reply struct {
+			Error  *jsonrpc.Error
+			Result json.RawMessage
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &reply); err != nil || w.Code != 200 || reply.Error == nil || reply.Error.Code != jsonrpc.CodeMethodNotFound || !strings.Contains(reply.Error.Message, method) || len(reply.Result) != 0 {
+			t.Fatalf("legacy %s: %d %s (%v)", method, w.Code, w.Body, err)
+		}
 	}
 	refused(mcpPost20260728(t, f, "skills/get", "", map[string]any{"uri": "skill://other/SKILL.md"}, true),
 		jsonrpc.CodeInvalidParams, "skill not found")

@@ -293,6 +293,8 @@ const tests = {
     await publishBtn(f).click();
     await f.getByRole("button", { name: "Try again" }).waitFor();
     assert.match(await text(f), /Upload failed: network error/);
+    assert.match(await text(f), /within 24 hours with the same agent key/);
+    assert.match(await text(f), /list your releases first/);
     await f.getByRole("button", { name: "Try again" }).click();
     await f.waitForSelector("#result");
     assert.equal(t.begins[1].args.idempotency_key, t.begins[0].args.idempotency_key);

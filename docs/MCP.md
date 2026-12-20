@@ -53,7 +53,9 @@ results, and retry hints.
 2026-07-28 clients. The authenticated `skills/list` and `skills/get` methods
 return the same one-file manifest, including its SHA-256 and byte count.
 `resources/read` serves `skill://publish-release/SKILL.md` as `text/markdown`.
-The client's rules govern loading and approval.
+The client's rules govern loading and approval. Older clients receive the
+SDK's method-not-found error (-32601) for Skills methods. Their initialization
+instructions explain how to publish directly without Skills.
 
 ## Publishing
 
@@ -112,8 +114,11 @@ without the password gets the browser's sign-in prompt and, on cancel, a plain
 "Password required" page (status 401); an unknown or expired link gets a plain
 "Link not found" page (404). Neither is JSON.
 
-On a lost response, retry with the **same idempotency key and exact bytes and
-metadata** (including `token` and `expires_in_days`). Changed payloads conflict.
+On a lost response, retry within **24 hours** of the first attempt using the
+**same agent key, idempotency key, bytes and metadata** (including `token` and
+`expires_in_days`). Changed payloads conflict. After 24 hours or with another
+agent key, even in the same account, a retry can create a duplicate. Inspect
+`list_releases` and, if needed, `release_info` first.
 An ambiguous interrupted record requires inspection rather than automatically
 publishing another copy.
 
@@ -262,7 +267,7 @@ Ticket rules:
 - Accepted only on `/_upload` and only in `Authorization: Bearer`, never in
   `X-Auth-Token` or the URL. Management keys are refused on `/_upload`; tickets
   are refused on `/mcp`.
-- To retry after a failure, call `begin_upload` again with the **same**
+- To retry within 24 hours, use the same agent key to call `begin_upload` again with the **same**
   `idempotency_key`, size, SHA-256 and metadata. If the first publish completed,
   the `PUT` returns that same release (201) instead of publishing a duplicate.
 
@@ -271,8 +276,8 @@ Ticket rules:
 bytes, exactly `size` long, with the declared SHA-256. One upload
 is received at a time, and publishing then waits for any MCP publish in progress.
 The body may take up to 60 minutes to send, and publishing up to 15 minutes more.
-If the connection drops after the body was fully received, publishing still
-completes; check `list_releases` or retry with the same idempotency key.
+If the connection drops after the body was fully received, publishing
+may still complete. Check `list_releases` before retrying under the conditions above.
 The upload panel distinguishes cancellation before sending from an unknown
 publication outcome after sending. **Try again** keeps the same file, key and
 settings, even if the host later sends different tool inputs.

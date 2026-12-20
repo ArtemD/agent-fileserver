@@ -355,6 +355,8 @@ class MCPLive(unittest.TestCase):
         check(result.get("protocolVersion") == "2025-06-18"
               and result.get("serverInfo") and "tools" in result.get("capabilities", {}),
               "MCP initialize negotiation failed")
+        check("use the publishing tools directly" in result.get("instructions", ""),
+              "legacy clients need a fallback when Skills is unavailable")
         self.rpc("notifications/initialized", notification=True)
 
     def test_02_tools_and_identity(self):
@@ -1373,6 +1375,16 @@ class MCPLive(unittest.TestCase):
                   "2026-07-28 request without its _meta version was not refused: " + method)
 
     def test_40_publish_skill_and_clients_without_it(self):
+        for method in ("skills/list", "skills/get"):
+            request = {"jsonrpc": "2.0", "id": 1, "method": method, "params": {}}
+            status, _, body = self.request("/mcp", "POST", body=json.dumps(request).encode(), headers={
+                "Content-Type": "application/json", "Accept": "application/json, text/event-stream",
+                "MCP-Protocol-Version": "2025-06-18"})
+            reply = json.loads(body)
+            error = reply.get("error") or {}
+            check(status == 200 and error.get("code") == -32601 and method in error.get("message", "")
+                  and "result" not in reply, "legacy Skills method did not return method not found")
+
         uri = "skill://publish-release/SKILL.md"
         extension = "io.modelcontextprotocol/skills"
         for method, params, name in (
@@ -1399,6 +1411,8 @@ class MCPLive(unittest.TestCase):
                 check(len(contents) == 1 and contents[0].get("uri") == uri
                       and contents[0].get("mimeType") == "text/markdown", "skill did not return Markdown")
                 content = contents[0].get("text", "").encode()
+                check(b"24 hours" in content and b"same agent key" in content and b"list_releases" in content,
+                      "skill lacks retry limits or recovery guidance")
                 check(entry.get("resources") == [
                     {"uri": uri, "digest": "sha256:" + sha256(content).hex(), "size": len(content)}],
                       "skill manifest does not match the served Markdown")

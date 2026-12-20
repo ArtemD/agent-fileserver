@@ -60,29 +60,40 @@ func skillError(code int64, message string) error {
 
 func checkSkillVersion(params mcp.Params) error {
 	if version, _ := params.GetMeta()[mcp.MetaKeyProtocolVersion].(string); version < "2026-07-28" {
+		// The SDK replaces -32601 with its own message, discarding data.
+		// Give legacy clients the fallback in the server instructions.
 		return &jsonrpc.Error{Code: jsonrpc.CodeMethodNotFound}
 	}
 	return nil
 }
 
-func addPublishSkill(server *mcp.Server) error {
+func publishSkillEntry(markdown string) (skillEntry, error) {
+	// Normalize only the parser input. The manifest covers the bytes served.
+	parsed := strings.ReplaceAll(markdown, "\r\n", "\n")
 	// This embedded file uses two fixed frontmatter fields. A JSON-quoted
 	// string is also a YAML double-quoted scalar, so the description can
 	// come from the Markdown without another runtime parser or a second copy.
-	rest, prefixOK := strings.CutPrefix(publishSkillMarkdown, "---\nname: "+publishSkillName+"\ndescription: ")
+	rest, prefixOK := strings.CutPrefix(parsed, "---\nname: "+publishSkillName+"\ndescription: ")
 	quoted, _, closeOK := strings.Cut(rest, "\n---\n")
 	var description string
 	if !prefixOK || !closeOK || json.Unmarshal([]byte(quoted), &description) != nil || description == "" {
-		return errors.New("invalid embedded publishing skill frontmatter")
+		return skillEntry{}, errors.New("invalid embedded publishing skill frontmatter")
 	}
-	entry := skillEntry{
+	return skillEntry{
 		URI:         publishSkillURI,
 		Frontmatter: map[string]string{"name": publishSkillName, "description": description},
 		Resources: []skillFile{{
 			URI:    publishSkillURI,
-			Digest: fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(publishSkillMarkdown))),
-			Size:   len(publishSkillMarkdown),
+			Digest: fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(markdown))),
+			Size:   len(markdown),
 		}},
+	}, nil
+}
+
+func addPublishSkill(server *mcp.Server) error {
+	entry, err := publishSkillEntry(publishSkillMarkdown)
+	if err != nil {
+		return err
 	}
 	cache := mcp.Cacheable{CacheScope: "private"}
 	if err := mcp.AddReceivingCustomMethod(server, "skills/list",
@@ -111,7 +122,7 @@ func addPublishSkill(server *mcp.Server) error {
 	}
 
 	server.AddResource(&mcp.Resource{
-		URI: publishSkillURI, Name: publishSkillName, Description: description, MIMEType: publishSkillMIME,
+		URI: publishSkillURI, Name: publishSkillName, Description: entry.Frontmatter["description"], MIMEType: publishSkillMIME,
 	}, func(context.Context, *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
 		return &mcp.ReadResourceResult{
 			Cacheable: cache,
