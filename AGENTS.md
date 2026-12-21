@@ -5,6 +5,10 @@ Instructions for coding agents and humans working on this repository.
 
 ## Project
 
+Read [product goals](docs/GOALS.md) and the [roadmap](docs/ROADMAP.md) before
+planning. Update them when direction or priorities change. An issue holds the
+acceptance criteria and evidence; never commit private planning notes.
+
 Agent Fileserver: a single-owner static file publisher, split into accounts
 (each key manages only its account's releases), whose **only management
 interface is remote MCP** (`/mcp`, Streamable HTTP, stateless). It runs **only
@@ -27,32 +31,21 @@ git config core.hooksPath .githooks       # once per clone: commit-msg and pre-p
 make doctor                               # report prerequisites; see docs/TESTING.md
 make docs-check                           # read-only; make docs refreshes generated tables
 make verify                               # lint, Go race and panel tests; not the live stack
-python3 scripts/check_release.py --self-test # offline release gate checks
-python3 scripts/check_consistency.py      # docs/tests/CI drift, container hardening, repo hygiene
-python3 scripts/check_commits.py --verify-issues -- origin/main..HEAD   # what pre-push and CI run
-go test -race .
-go vet . && test -z "$(gofmt -l -- *.go)"
-go mod verify
-FSERVER_DOMAIN=files.example.com docker compose config -q
-docker compose up -d --build --wait       # needs .env (cp .env.example .env)
-python3 tests/container_sandbox.py        # live tests against the running stack:
-python3 tests/http_acceptance.py
-python3 tests/mcp_live.py
-python3 tests/access_logging.py
-node tests/ui_release.test.mjs            # panel browser tests, no stack needed:
-node tests/ui_releases.test.mjs           # Playwright 1.63.0 + Chromium, NODE_PATH set
-node tests/ui_upload.test.mjs             # (see docs/TESTING.md)
-docker compose down
+python3 scripts/check_commits.py --verify-issues -- origin/main..HEAD
+python3 -B scripts/pr_flow.py check        # verify effective main rules
 ```
 
-Run live tests only on a disposable test host. Live tests publish through MCP via `tests/mcp_fixture.py` and clean up after
-themselves. Details: docs/TESTING.md.
+[Testing](docs/TESTING.md) covers individual commands, both Compose modes,
+browser prerequisites and live tests. The local suite does not replace the
+required CI runs. Use `FSERVER_DISPOSABLE_HOST=1 make integration` only against
+an already running disposable test stack. Never set that flag on an install host.
 
 ## Layout
 
 | Path | What |
 |---|---|
 | `CLAUDE.md` | Imports this file so Claude Code loads the same rules |
+| `docs/GOALS.md`, `docs/ROADMAP.md` | Product scope, priorities and milestone evidence |
 | `CHANGELOG.md` | Keep a Changelog record per version; release notes are taken from it |
 | `compose.yaml`, `compose.direct.yaml`, `.env.example` | The deployment: services, hardening, volumes, config |
 | `Dockerfile` | Go service image (UID 10001), embeds `ui/` and `skills/`; Caddy uses the official image |
@@ -64,6 +57,8 @@ themselves. Details: docs/TESTING.md.
 | `scripts/check_consistency.py` | CI guard for drift, hardening, forbidden files and doc links |
 | `scripts/pr_flow.py` | Local maintainer: open a PR, verify main rules, record independent review and merge the reviewed SHA |
 | `scripts/test_pr_flow.py` | Offline pull request and merge refusal tests |
+| `scripts/prepare_release.py` | Preview or apply only the release changelog heading and comparison links |
+| `scripts/test_prepare_release.py` | Offline version, upgrade note and changelog tests |
 | `scripts/check_release.py` | Verify main Tests and Security runs and jobs for the release SHA |
 | `scripts/check_commits.py` | Commit guard: issue link, message format, noreply emails, docs in sync |
 | `.githooks/` | `commit-msg` and `pre-push` hooks that run `check_commits.py` |
@@ -253,10 +248,9 @@ owner approval. See [reviewed delivery](docs/TESTING.md#reviewed-delivery).
    major version is 0, a minor release adds or changes behaviour (including any
    change a client must adapt to) and a patch release only fixes bugs. Dependency,
    CI and docs-only changes ride along with the next release.
-   1. In `CHANGELOG.md`, rename `## [Unreleased]` to `## [X.Y.Z] - YYYY-MM-DD`,
-      add a fresh empty `## [Unreleased]` above it, and update the comparison
-      links at the bottom. Check that every upgrade note for this release in
-      docs/INSTALL.md names X.Y.Z. Commit it as `Release vX.Y.Z` with `Refs #N` for the
+   1. Fetch tags. Preview `python3 scripts/prepare_release.py --version X.Y.Z`.
+      Review the diff, repeat with `--write` and check the upgrade notes in
+      `docs/INSTALL.md`. Commit as `Release vX.Y.Z` with `Refs #N` for the
       release issue, or as part of the last change of the release.
    2. Merge the release PR through step 4 **without the tag**. Fetch origin
       and confirm that the verified merge SHA is still `origin/main`. Never

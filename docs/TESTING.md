@@ -373,6 +373,23 @@ Run `python3 -B scripts/test_pr_flow.py` offline (also in `make lint`). Fake
 GitHub responses cover exact-SHA merges, dry runs, missing rules, incomplete
 or failed jobs, sensitive renames, wrong actors, forks and stale revisions.
 
+## Release preparation
+
+For a user-visible release, fetch tags with `git fetch origin --tags`. Choose
+the next patch for fixes or the next minor for changed behaviour. Preview with
+`python3 scripts/prepare_release.py --version X.Y.Z` (replace X.Y.Z, no leading
+`v`). The default date is today in UTC. Use `--date YYYY-MM-DD` for a fixed date.
+Check the diff, then repeat with `--write` to update only `CHANGELOG.md`. Inspect
+the notes and run `make verify`. The script does not judge whether the changes
+merit a release, fetch tags, commit, tag or publish. Tooling, CI and docs alone
+wait for the next product release.
+
+`python3 -B scripts/test_prepare_release.py` (included in `make lint`) exercises
+preview and application on temporary files, preservation of notes, repeat
+refusal, version and tag checks, malformed links, dates and upgrade note
+mismatches. Use the same reviewed PR process for the release change. Tag the
+verified merge commit, never the pre-merge branch. See [release steps](../AGENTS.md#git-every-change-has-an-issue).
+
 ## CI
 
 `.github/workflows/test.yml` (push to `main`, pull requests, and called by
