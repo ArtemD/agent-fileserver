@@ -1,0 +1,97 @@
+"""Exercise the real docs guard only on temporary copies."""
+
+import contextlib
+import copy
+import io
+from pathlib import Path
+import shutil
+import tempfile
+import unittest
+
+import mcp_docs as docs
+
+
+class DocumentationTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.contract = docs.export()
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+        (self.root / "docs").mkdir()
+        for path in ("README.md", "docs/MCP.md", "compose.yaml", ".env.example"):
+            shutil.copyfile(docs.ROOT / path, self.root / path)
+        self.data = copy.deepcopy(self.contract)
+
+    def stale(self, path):
+        with contextlib.redirect_stdout(io.StringIO()) as diff:
+            with self.assertRaisesRegex(ValueError, "make docs"):
+                docs.sync(self.root, self.data)
+        self.assertIn(path, diff.getvalue())
+
+    def test_round_trip(self):
+        path = self.root / "README.md"
+        original = b"Hand-written introduction.\n" + path.read_bytes() + b"End.\n"
+        edited = original.replace(b"| New release expiry |", b"| edited |")
+        path.write_bytes(edited)
+        self.stale("README.md")
+        self.assertEqual(path.read_bytes(), edited)
+        self.data["tools"].reverse()
+        docs.sync(self.root, self.data, write=True)
+        self.assertEqual(path.read_bytes(), original)
+        docs.sync(self.root, self.data)
+
+    def test_default_and_schema_drift(self):
+        self.data["info"]["Upload"]["ticket_seconds"] += 1
+        self.stale("README.md")
+        self.data = copy.deepcopy(self.contract)
+        schema = self.data["tools"][0]["InputSchema"]
+        schema["properties"]["extra"] = {"type": "string"}
+        self.stale("docs/MCP.md")
+        docs.sync(self.root, self.data, write=True)
+        schema.setdefault("required", []).append("extra")
+        self.stale("docs/MCP.md")
+
+    def test_tool_set(self):
+        tools = self.data["tools"]
+        with self.assertRaisesRegex(ValueError, "duplicate tool name"):
+            docs.sync(self.root, dict(self.data, tools=tools + tools[:1]))
+        for changed in (tools[1:], tools + [dict(tools[0], Name="new_tool")]):
+            with self.assertRaisesRegex(ValueError, "GUIDE"):
+                docs.sync(self.root, dict(self.data, tools=changed))
+
+    def test_unsupported_schema(self):
+        for schema in ({}, {"properties": {"file": {"anyOf": []}}}):
+            with self.assertRaisesRegex(ValueError, "example_tool"):
+                docs.arguments("example_tool", schema)
+
+    def test_config_drift(self):
+        for name in ("compose.yaml", ".env.example"):
+            path = self.root / name
+            original = path.read_text()
+            current = self.data["info"]["Upload"]["max_bytes"]
+            path.write_text(original.replace(str(current), str(current + 1), 1))
+            with self.assertRaisesRegex(ValueError, "FSERVER_MAX_UPLOAD_BYTES"):
+                docs.sync(self.root, self.data)
+            path.write_text(original)
+
+    def test_bad_markers_prevent_both_writes(self):
+        first = self.root / "README.md"
+        original = first.read_bytes()
+        self.data["download"] += 1
+        second = self.root / "docs/MCP.md"
+        text = second.read_text()
+        marker = "<!-- END generated:limits -->"
+        start = "<!-- BEGIN generated:limits -->"
+        for broken in (text.replace(marker, ""), text + marker, marker + text.replace(marker, ""),
+                       text.replace(start, start + "\n<!-- nested -->")):
+            second.write_text(broken)
+            with self.assertRaisesRegex(ValueError, "marker pair|nested"):
+                docs.sync(self.root, self.data, write=True)
+            self.assertEqual(first.read_bytes(), original)
+
+
+if __name__ == "__main__":
+    unittest.main()

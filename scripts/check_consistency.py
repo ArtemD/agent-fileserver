@@ -32,12 +32,17 @@ def tracked():
 
 # 1. Every MCP tool is documented and covered by tests.
 mcp_source = read("mcp.go")
-# The registered tools, as the server itself reports them (tools/list).
-listing = subprocess.run(["go", "test", "-run", "^TestMCPToolNames$", "-v", "."], cwd=ROOT,
-                         capture_output=True, text=True)
-tools = sorted(set(re.findall(r"\bTOOL (\S+)$", listing.stdout, re.M)))
-if listing.returncode != 0 or not tools:
-    fail("could not list MCP tools via TestMCPToolNames: " + listing.stderr.strip()[-200:])
+# Check the same export used by make docs-check, without creating a checkout cache.
+sys.dont_write_bytecode = True
+import mcp_docs
+
+tools = []
+try:
+    contract = mcp_docs.export()
+    tools = [tool["Name"] for tool in contract["tools"]]
+    mcp_docs.sync(ROOT, contract)
+except (ValueError, OSError, subprocess.CalledProcessError) as exc:
+    fail(str(exc))
 if re.search(r"\bREST\b|HTTPS API", mcp_source):
     fail("mcp.go still points agents at a REST/HTTPS API")
 if len(tools) < 5:
@@ -171,16 +176,30 @@ if "request>headers>X-Auth-Token replace REDACTED" not in caddy:
 
 # 4. CI runs every automated check, with actions pinned to full commit SHAs.
 workflow = read(".github/workflows/test.yml")
-for command in ("go test -race .", "FSERVER_TEST_CADDY_BIN:", "go vet .", "gofmt -l", "go mod verify",
-                "python3 scripts/check_consistency.py", "py_compile", "sh -n scripts/exe-dev-up.sh",
+makefile = read("Makefile")
+for target, commands in {
+    "lint": ("go vet .", "gofmt -l", "go mod verify", "python3 scripts/check_consistency.py",
+             "scripts/test_mcp_docs.py", "py_compile", "scripts/exe-dev-up.sh .githooks/commit-msg .githooks/pre-push", "sh -n"),
+    "test": ("go test -race .", "FSERVER_TEST_CADDY_BIN"),
+    "ui-test": ("tests/ui_*.test.mjs", 'node "$$test"'),
+    "integration": ("FSERVER_DISPOSABLE_HOST", "FSERVER_TEST_LARGE=1",
+                    *(p for p in tracked() if p.startswith("tests/") and p.endswith(".py") and p not in helpers)),
+}.items():
+    recipe = re.search(rf"^{target}:\n((?:\t.+\n)+)", makefile, re.M)
+    if f"        run: make {target}\n" not in workflow or not recipe:
+        fail(f"CI must run make {target}")
+    for command in commands:
+        if not recipe or command not in recipe[1]:
+            fail(f"make {target} does not run: {command}")
+for target in re.findall(r"^([a-z-]+):", makefile, re.M):
+    if f"`make {target}`" not in testing:
+        fail(f"make {target} is not documented in docs/TESTING.md")
+for command in ("FSERVER_TEST_CADDY_BIN:", "FSERVER_DISPOSABLE_HOST:",
                 "docker compose config -q", "compose.direct.yaml config -q", "caddy validate",
                 "docker compose up -d --build --wait",
                 "scripts/check_release.py --self-test",
                 "scripts/check_commits.py --self-test", "scripts/check_commits.py --verify-issues",
-                ".githooks/commit-msg .githooks/pre-push", "rhysd/actionlint:",
-                "tests/ui_*.test.mjs", "playwright@1.",
-                *("tests/" + Path(p).name for p in tracked()
-                  if p.startswith("tests/") and p.endswith(".py") and p not in helpers)):
+                "rhysd/actionlint:", "playwright@1."):
     if command not in workflow:
         fail(f"CI workflow does not run: {command}")
 workflows = [p for p in tracked() if p.startswith(".github/workflows/") and p.endswith(".yml")]
@@ -347,4 +366,4 @@ for path in ignored:
 if failures:
     print("\n".join("FAIL: " + f for f in failures))
     sys.exit(1)
-print(f"PASS: {len(tools)} MCP tools documented and tested; docs, CI, container hardening and repo hygiene consistent")
+print(f"PASS: {len(tools)} MCP tools in generated references and test sources; docs, CI, container hardening and repo hygiene consistent")

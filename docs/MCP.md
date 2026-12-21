@@ -64,6 +64,31 @@ The client's rules govern loading and approval. Older clients receive the
 SDK's method-not-found error (-32601) for Skills methods. Their initialization
 instructions explain how to publish directly without Skills.
 
+## Tool arguments
+
+Top-level arguments from `tools/list`. See the sections below for nested file
+fields, conditional rules and examples.
+
+<!-- BEGIN generated:tools -->
+
+| Tool | Required | Optional |
+|---|---|---|
+| `server_info` | — | — |
+| `list_releases` | — | — |
+| `release_info` | `token` (string) | — |
+| `publish_files` | `files` (array), `idempotency_key` (string) | `expires_in_days` (integer), `label` (string), `password` (string), `spa` (boolean), `token` (string) |
+| `publish_archive` | `archive_base64` (string), `idempotency_key` (string) | `expires_in_days` (integer), `label` (string), `password` (string), `spa` (boolean), `token` (string) |
+| `begin_upload` | `idempotency_key` (string), `sha256` (string), `size` (integer) | `expires_in_days` (integer), `filename` (string), `label` (string), `password` (string), `spa` (boolean), `token` (string) |
+| `upload_from_computer` | — | `expires_in_days` (integer), `label` (string), `password` (string), `spa` (boolean), `token` (string) |
+| `set_expiry` | `expires_in_days` (integer), `token` (string) | — |
+| `download_release` | `token` (string) | — |
+| `set_password` | `password` (string), `token` (string) | — |
+| `reset_password` | `token` (string) | — |
+| `remove_password` | `token` (string) | — |
+| `delete_release` | `token` (string) | — |
+
+<!-- END generated:tools -->
+
 ## Publishing
 
 The host supplies actual content in tool arguments. For a few files:
@@ -186,7 +211,7 @@ Releases are deleted automatically. `publish_files`, `publish_archive` and
 `begin_upload` take an optional `expires_in_days`, an integer from 0 to 3650:
 
 - Omitted on a new release: the server default, `default_expiry_days` in
-  `server_info`. It is 60 unless the operator changed
+  `server_info`. Operators can change the [default](#limits-and-real-client-testing) with
   `FSERVER_DEFAULT_EXPIRY_DAYS` (see [installation](INSTALL.md)).
 - `0`: the release never expires.
 - `1` to `3650`: deleted that many days from now.
@@ -267,7 +292,7 @@ Ticket rules:
 
 - `upl_` followed by 43 base64url characters (256 random bits). Only its SHA-256
   is held, in memory; tickets are lost on restart.
-- Present it within 30 minutes (`expires_at`). It is single use: the first `PUT`
+- Present it before `expires_at` ([ticket lifetime](#limits-and-real-client-testing)). It is single use: the first `PUT`
   that presents it consumes it, whatever the outcome.
 - At most 8 unused tickets exist at once; `begin_upload` returns an error when full.
 - It belongs to the key that minted it; revoking that key invalidates its tickets.
@@ -553,7 +578,7 @@ the content. See [Expiry](#expiry).
 
 Inline downloads are prepared completely before success is returned. Concurrent
 updates and deletions cannot turn a successful download into a partial archive;
-a read failure returns an error with a retry hint. The 1 MiB limit is unchanged.
+a read failure returns an error with a retry hint. See [limits](#limits-and-real-client-testing).
 
 ### list_releases result
 
@@ -567,7 +592,7 @@ a read failure returns an error with a retry hint. The 1 MiB limit is unchanged.
 }
 ```
 
-`releases` holds the newest 1,000 releases, newest first. The other fields cover
+`releases` holds the most recent releases, newest first. The other fields cover
 **all** active releases: `count` is how many there are, `total_bytes` the sum of
 their published bytes (not counting the server's compressed copies),
 `truncated` is true when `count` is larger than the list, and
@@ -598,27 +623,37 @@ Reset returns a new secret visitor password; don't put it in public messages or
 logs. Remove-password makes a release public. Delete is permanent at the origin.
 Confirm the selected release before destructive operations.
 
-Downloads are inline only: at most 1 MiB of base64. Larger releases are refused
+Downloads are inline only (see the byte limit below). Larger releases are refused
 with an error, because there is no other management interface; keep your own copy
-of large artifacts. `list_releases` lists the newest 1,000 releases. Captured
-output is bounded to 2 MiB (the MCP result envelope adds overhead).
+of large artifacts. Captured output is bounded to 2 MiB (the MCP result
+envelope adds overhead).
 
 ## Limits and real-client testing
 
-MCP inline publishing (`publish_files`, `publish_archive`, base64 in JSON):
-archive input and extracted originals are each bounded to 100 MiB and 5,000
-filesystem objects. These MCP limits are unchanged even when the upload limits
-below are raised.
+<!-- BEGIN generated:limits -->
+
+| Default | Value |
+|---|---|
+| New release expiry | 60 days |
+| Inline publishing | 100 MiB input, 100 MiB extracted, 5,000 objects |
+| Ticket upload | 1 GiB input, 1 GiB extracted, 50,000 objects |
+| Ticket lifetime | 30 minutes |
+| Publishes per key across both paths | 30 per 60 minutes |
+| Inline download | 1 MiB before base64 encoding |
+| Release list | Newest 1,000 releases |
+
+<!-- END generated:limits -->
+
+Inline publishing (`publish_files`, `publish_archive`) is also subject to lower
+upload settings. Raising those settings does not raise the inline caps.
 Base64 of 100 MiB is about 133.33 MiB **before JSON**; the request budget adds
 6 MiB overhead, never exceeds 140 MiB. Proxies/client hosts may impose less.
 One MCP POST is admitted before parsing; batches are rejected. Structural
 budgets cover the entire JSON-RPC envelope: depth 64, every array 5,000 items,
 50,000 structural items. File count/path/expansion budgets also apply.
 
-Uploads through `begin_upload` default to 1 GiB per upload
-(`FSERVER_MAX_UPLOAD_BYTES`), 1 GiB of extracted archive content
-(`FSERVER_MAX_EXTRACT_BYTES`) and 50,000 files and directories per archive
-(`FSERVER_MAX_ENTRIES`); see [installation](INSTALL.md). ZIP is limited to
+Configure ticket uploads with `FSERVER_MAX_UPLOAD_BYTES`,
+`FSERVER_MAX_EXTRACT_BYTES` and `FSERVER_MAX_ENTRIES`; see [installation](INSTALL.md). ZIP is limited to
 65,534 entries whatever the setting, because ZIP64 is not supported. An upload
 needs free disk above the 2 GiB reserve: about the upload size plus four times
 the extract limit for archives, or five times the size for a single file;

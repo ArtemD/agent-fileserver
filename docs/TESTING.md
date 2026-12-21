@@ -3,6 +3,39 @@
 Run from the repository root. Tests create and remove only their own fixtures;
 never point the live tests at somebody else's server.
 
+## Local verification
+
+Run `make doctor` to check prerequisites for the full workflow. It does not
+install tools or start the stack. It checks GitHub REST access and the Docker
+daemon, which are not needed for every target. Use an executable temporary
+directory (`TMPDIR`) for Go tests and the commit guard's fake GitHub CLI.
+
+| Command | Scope |
+|---|---|
+| `make verify` | Local lint, race and panel tests. No live stack, commit range or deployment checks. |
+| `make lint` | Go vet, formatting, modules, script syntax, guard self-tests and consistency, including generated docs. |
+| `make test` | Go race tests. Export `FSERVER_TEST_CADDY_BIN` as described below; install Brotli. |
+| `make ui-test` | All panel tests with the Playwright and Chromium setup below. |
+| `make docs-check` | Check generated tables and deployment defaults without writing the checkout. Requires Go and Python, not Docker. |
+| `make docs` | Rewrite only the marked tables. Review the diff before staging. |
+| `make integration` | All live tests, including large uploads. Only on a disposable host with the test stack already running and `FSERVER_DISPOSABLE_HOST=1`. Never run on an installation host. |
+
+### Documentation checks
+
+`scripts/mcp_docs.py` runs `TestMCPDocumentation` without the Go test cache. The
+fixture uses server defaults, not local configuration. It exports the tool
+schemas and selected limits from `server_info` plus the list and download caps
+to a temporary directory. The upload, extraction, entry and expiry defaults
+must match both `compose.yaml` and `.env.example`. No deployment key is needed.
+
+For a tool change, update the short summaries in `GUIDE`, then regenerate.
+The tables check exact tool membership, top-level argument names, types and
+required status, and the listed defaults. Review nested fields, conditional
+rules, examples, descriptions and other prose separately. A tool name in a
+test source is a reference, not proof of behaviour. Run
+`python3 -B scripts/test_mcp_docs.py` to test drift, repeatability, prose
+preservation and malformed markers on temporary copies.
+
 ## Unit and static checks (no running stack needed)
 
 ```sh
@@ -17,7 +50,7 @@ FSERVER_DOMAIN=files.example.com docker compose -f compose.yaml -f compose.direc
 ```
 
 `scripts/check_consistency.py` fails CI when code, docs, tests and CI drift apart
-(undocumented or untested MCP tools, test files missing here or from CI, removed
+(missing MCP tool references in documentation or tests, test files missing here or from CI, removed
 interfaces still mentioned, unpinned actions or images) or when the compose
 hardening weakens (API network, read-only keys, non-root users, read-only root
 filesystems, capabilities, restart policy). It also fails if a secret, binary,

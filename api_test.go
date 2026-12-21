@@ -32,6 +32,11 @@ type apiFixture struct {
 
 func testAPI(t *testing.T) apiFixture {
 	t.Helper()
+	return testAPIWithConfig(t, apiConfig{MaxUploadBytes: 2 << 20, MaxExtractBytes: 1 << 20, MaxEntries: 100, MinFreeBytes: 1, PublishLimit: 1000})
+}
+
+func testAPIWithConfig(t *testing.T, cfg apiConfig) apiFixture {
+	t.Helper()
 	s := testStore(t)
 	credentials := t.TempDir()
 	if e := os.Chmod(credentials, 0700); e != nil {
@@ -45,7 +50,7 @@ func testAPI(t *testing.T) apiFixture {
 	if e != nil {
 		t.Fatal(e)
 	}
-	a, e := newAPIServer(s, tokens, apiConfig{MaxUploadBytes: 2 << 20, MaxExtractBytes: 1 << 20, MaxEntries: 100, MinFreeBytes: 1, PublishLimit: 1000})
+	a, e := newAPIServer(s, tokens, cfg)
 	if e != nil {
 		t.Fatal(e)
 	}

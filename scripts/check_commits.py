@@ -41,7 +41,7 @@ ISSUE_REF = re.compile(r"^(?:Fixes|Closes|Resolves|Refs) #(\d+)\b", re.M)
 ADVISORY_REF = re.compile(r"^(?:Fixes|Refs) GHSA(?:-[23456789cfghjmpqrvwx]{4}){3}\b", re.M)
 TRAILER = re.compile(r"^[A-Za-z][A-Za-z-]*: \S")
 BOT = re.compile(r"^\d+\+[\w-]+\[bot\]@users\.noreply\.github\.com$")
-CODE = re.compile(r"^(?!.*_test\.go$)[^/]+\.go$|^(compose[^/]*\.yaml|Dockerfile|\.env\.example|go\.mod)$"
+CODE = re.compile(r"^(?!.*_test\.go$)[^/]+\.go$|^(compose[^/]*\.yaml|Makefile|Dockerfile|\.env\.example|go\.mod)$"
                   r"|^(deploy|scripts|\.githooks|\.github)/")
 DOCS = re.compile(r"^(README|AGENTS|SECURITY)\.md$|^docs/")
 DOCS_WAIVER = re.compile(r"^Docs: unchanged, \S", re.M)
@@ -288,6 +288,7 @@ def self_test():
     assert email_problems("author", "someone@example.com")
     assert BOT.match("49699333+dependabot[bot]@users.noreply.github.com")
     assert not BOT.match("47930+ArtemD@users.noreply.github.com")
+    assert docs_problems(["Makefile"], good)
     assert docs_problems(["api.go", "api_test.go"], good)
     assert docs_problems([".github/workflows/test.yml"], good)
     assert not docs_problems(["api.go", "docs/MCP.md"], good)
