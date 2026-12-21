@@ -348,6 +348,8 @@ workflow reruns the full test suite successfully. `server_info` reports the runn
 
 ## Contributing
 
+Check the [product goals](docs/GOALS.md) and [roadmap](docs/ROADMAP.md) before proposing a change.
+
 AI coding agents maintain this project for the owner. Read [AGENTS.md](AGENTS.md)
 before contributing. Start with a GitHub issue. Use `Refs #N` for intermediate
 commits and `Fixes #N` for the final one. Merge and Dependabot commits are exempt.

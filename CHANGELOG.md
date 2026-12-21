@@ -10,6 +10,11 @@ Each release on GitHub also lists every commit and the issues it closed.
 
 ## [Unreleased]
 
+### Added
+
+- Link product goals and priorities to issues and preview versioned changelog
+  edits before writing them. [#79](https://github.com/ArtemD/agent-fileserver/issues/79)
+
 ### Changed
 
 - Route all changes through reviewed pull requests with checks tied to the

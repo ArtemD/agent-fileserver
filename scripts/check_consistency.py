@@ -179,7 +179,8 @@ workflow = read(".github/workflows/test.yml")
 makefile = read("Makefile")
 for target, commands in {
     "lint": ("go vet .", "gofmt -l", "go mod verify", "python3 scripts/check_consistency.py",
-             "scripts/test_mcp_docs.py", "scripts/test_pr_flow.py", "py_compile", "scripts/exe-dev-up.sh .githooks/commit-msg .githooks/pre-push", "sh -n"),
+             "scripts/test_mcp_docs.py", "scripts/test_pr_flow.py", "scripts/test_prepare_release.py",
+             "py_compile", "scripts/exe-dev-up.sh .githooks/commit-msg .githooks/pre-push", "sh -n"),
     "test": ("go test -race .", "FSERVER_TEST_CADDY_BIN"),
     "ui-test": ("tests/ui_*.test.mjs", 'node "$$test"'),
     "integration": ("FSERVER_DISPOSABLE_HOST", "FSERVER_TEST_LARGE=1",
@@ -336,6 +337,11 @@ if versions != sorted(versions, reverse=True) or len(set(versions)) != len(versi
 for name, _ in headings:
     if not re.search(r"^\[" + re.escape(name) + r"\]: https://", changelog, re.M):
         fail(f"CHANGELOG.md has no comparison link for [{name}]")
+for doc in ("docs/GOALS.md", "docs/ROADMAP.md"):
+    if doc not in tracked() or any(f"({doc})" not in text for text in (agents, readme)):
+        fail(f"README.md and AGENTS.md must link to the tracked {doc}")
+if "scripts/test_prepare_release.py" not in testing or "scripts/prepare_release.py" not in agents:
+    fail("document release preparation and its offline tests")
 if "scripts/pr_flow.py" not in agents or "scripts/test_pr_flow.py" not in testing:
     fail("document the reviewed delivery flow and offline tests")
 if "CHANGELOG.md" not in readme or "CHANGELOG.md" not in agents:
