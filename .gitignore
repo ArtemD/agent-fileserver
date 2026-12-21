@@ -41,6 +41,7 @@ client.json
 *.private.*
 
 # Local tool and editor state
+/.pi/
 .claude/settings.local.json
 .idea/
 .vscode/
