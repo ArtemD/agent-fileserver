@@ -227,8 +227,10 @@ Do every upgrade, by hand or by an agent, in this order:
 `FSERVER_VERSION` is a build-time variable that stamps the version shown by
 `server_info` and MCP; without it the build reports `dev`.
 
-Releases are published only after the full test suite passes on the tag; each
-lists its commits and the issues they closed.
+For both tag and manual releases, the release workflow reruns the full test
+suite and checks that Tests and Security passed on the same commit on `main`.
+A manual release creates the tag on that commit. Each release lists its
+commits and the issues they closed.
 
 Data, keys and passwords live in the data directory and survive rebuilds.
 

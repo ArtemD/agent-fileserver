@@ -314,8 +314,12 @@ with the Go version pinned in `Dockerfile`, not just the newest local Go.
 with a `version` input. Both paths rerun `test.yml`, then use a read-only job
 to verify the main push and latest main run of Tests and Security for that
 exact commit. A later failed scheduled scan blocks an earlier green push.
-Missing, incomplete, skipped or failed jobs stop publication. Fix the cause
-and rerun the failed checks before retrying Release. Do not move a tag.
+Missing, incomplete, skipped or failed jobs stop publication. Push the release
+commit first. Wait for both main workflows to pass before pushing the tag or
+starting a manual release. If a tag run fails temporarily, fix the cause and
+rerun the failed jobs of that same Release run. A manual dispatch will refuse
+an existing tag. For a code fix, publish a new patch. Never move a tag.
+When changing job names or matrices, update `REQUIRED` in `scripts/check_release.py`.
 A successful CodeQL job does not mean that all alerts are resolved.
 
 Run `python3 scripts/check_release.py --self-test` offline. To check a main

@@ -10,23 +10,25 @@ Each release on GitHub also lists every commit and the issues it closed.
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-21
+
 ### Added
 
 - Hosts that read MCP Apps global entry points can offer the Releases dashboard
   directly. The Claude Artifacts shortcut still works
   ([#72](https://github.com/ArtemD/agent-fileserver/issues/72)).
 
-### Fixed
-
-- Start correctly with Windows line endings in the publishing skill. Explain
-  how to publish without Skills and when retries can create duplicate releases
-  ([#70](https://github.com/ArtemD/agent-fileserver/issues/70)).
-
 ### Changed
 
 - Update the MCP Go SDK to 1.9.1, x/crypto to 0.62.0, Caddy to 2.11.9
   and the runtime and init images to Alpine 3.25.1
   ([#69](https://github.com/ArtemD/agent-fileserver/issues/69)).
+
+### Fixed
+
+- Start correctly with Windows line endings in the publishing skill. Explain
+  how to publish without Skills and when retries can create duplicate releases
+  ([#70](https://github.com/ArtemD/agent-fileserver/issues/70)).
 
 ### Security
 
@@ -314,7 +316,8 @@ Each release on GitHub also lists every commit and the issues it closed.
   passwords, per-agent keys administered from the host, and hardened
   containers.
 
-[Unreleased]: https://github.com/ArtemD/agent-fileserver/compare/v0.9.0...HEAD
+[Unreleased]: https://github.com/ArtemD/agent-fileserver/compare/v0.10.0...HEAD
+[0.10.0]: https://github.com/ArtemD/agent-fileserver/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/ArtemD/agent-fileserver/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/ArtemD/agent-fileserver/compare/v0.7.1...v0.8.0
 [0.7.1]: https://github.com/ArtemD/agent-fileserver/compare/v0.7.0...v0.7.1
