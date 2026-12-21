@@ -149,6 +149,8 @@ and Claude's rollout of [app entry points](https://claude.com/docs/connectors/bu
 After upgrading, open [your connectors](https://claude.ai/customize/connectors/yours),
 select Fileserver, then choose **⋯ → Refresh tools list** and reload Artifacts.
 If your account doesn't have the tile, ask Claude to list your releases in chat.
+Other hosts may show Releases in their app list. This optional shortcut needs
+no server setting.
 
 Operator notes:
 

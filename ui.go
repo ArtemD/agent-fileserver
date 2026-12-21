@@ -54,10 +54,13 @@ func uiToolMeta(name string) mcp.Meta {
 	if !ok {
 		return nil
 	}
-	meta := mcp.Meta{"ui": map[string]any{"resourceUri": uri}, "ui/resourceUri": uri}
+	ui := map[string]any{"resourceUri": uri}
+	meta := mcp.Meta{"ui": ui, "ui/resourceUri": uri}
 	if name == "list_releases" {
-		// Claude reads this entry point to offer the dashboard in Artifacts.
-		meta["openai/ui"] = map[string]any{"entrypoints": []map[string]string{{"type": "global"}}}
+		// Support both MCP Apps entry points and hosts such as Claude that read openai/ui.
+		entries := []map[string]string{{"type": "global"}}
+		ui["entrypoints"] = entries
+		meta["openai/ui"] = map[string]any{"entrypoints": entries}
 	}
 	return meta
 }

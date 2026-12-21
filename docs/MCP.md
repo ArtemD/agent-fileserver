@@ -351,7 +351,10 @@ of that `ui://` URI, MIME type `text/html;profile=mcp-app`.
 [global entry point](https://claude.com/docs/connectors/building/mcp-apps/entry-points)
 as `_meta["openai/ui"].entrypoints: [{"type":"global"}]`. An eligible Claude
 host opens the dashboard from Artifacts by calling the same read-only tool with
-`{}`. Other clients can continue opening it from the tool call.
+`{}`. Hosts that support the optional [MCP Apps entry point draft](https://github.com/modelcontextprotocol/ext-apps/blob/v2.2.0/specification/draft/apps.mdx#entrypoints)
+can read the same list from `_meta.ui.entrypoints`. No other tool declares an
+entry point. The Apps handshake stays at `2026-01-26`. Hosts can ignore both
+keys and open the dashboard from the tool call.
 
 | Resource | Shown for | Content |
 |---|---|---|

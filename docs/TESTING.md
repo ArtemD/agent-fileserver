@@ -74,7 +74,8 @@ resources (MIME type `text/html;profile=mcp-app`, `_meta.ui` with
 `prefersBorder`, `clipboardWrite` and the upload panel's `csp.connectDomains`),
 the `resources` capability, `_meta.ui.resourceUri` (and the deprecated flat key)
 on exactly the linked tools, that only the read-only `list_releases` with no
-required arguments declares a global entry point, that composing a panel
+required arguments declares a global entry point under both `ui` and
+`openai/ui` on legacy and sessionless connections, that composing a panel
 inlines the bridge and styles and injects the base URL JSON-encoded,
 `upload_from_computer` (valid options, invalid ones refused with a hint,
 nothing changed), and the CORS
@@ -184,7 +185,7 @@ list, read, change or delete them. Shared helper: `tests/mcp_fixture.py`.
 
 - `mcp_live.py` also checks the panels over Caddy: `resources/list` and
   `resources/read` for the three `ui://` resources with their metadata, the
-  `_meta.ui.resourceUri` on the linked tools and the Releases entry point on
+  `_meta.ui.resourceUri` on the linked tools and both Releases entry point keys on
   both legacy and current MCP revisions, `upload_from_computer` (valid and
   invalid options), and CORS on `/_upload` through the real edge: a preflight
   `OPTIONS` answered without a ticket, and a cross-origin `PUT` with a ticket

@@ -1198,6 +1198,10 @@ class MCPLive(unittest.TestCase):
                         if "openai/ui" in (tool.get("_meta") or {})}
         check(entry_points == {"list_releases": {"entrypoints": [{"type": "global"}]}},
               protocol + " tools/list must mark only the releases dashboard as a global entry point")
+        ui = {name: (tool.get("_meta") or {}).get("ui", {}) for name, tool in tools.items()}
+        check({name: meta["entrypoints"] for name, meta in ui.items() if "entrypoints" in meta}
+              == {"list_releases": [{"type": "global"}]},
+              protocol + " only Releases should declare the MCP Apps global entry point")
         dashboard = tools["list_releases"]
         check(dashboard.get("title") == "Releases" and not dashboard["inputSchema"].get("required")
               and dashboard["annotations"].get("readOnlyHint") is True,

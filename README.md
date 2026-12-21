@@ -190,7 +190,8 @@ allow the app. Clients without MCP Apps get the same text results as before.
 Every panel is built and tested for phones too: it fits a small screen without
 sideways scrolling, and buttons and fields are sized for a finger.
 
-**Open Releases without a prompt.** On eligible Claude web accounts, open
+**Open Releases without a prompt.** Hosts that support MCP Apps global entry
+points can offer **Releases** in their app list. On eligible Claude web accounts, open
 [Artifacts](https://claude.ai/artifacts), choose the **Releases** tile for your
 Fileserver connector and pin it to the sidebar. If the tile is missing after an
 upgrade, refresh the connector's tools list. You can also ask Claude to list

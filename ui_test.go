@@ -204,7 +204,12 @@ func TestUIComposePanelEscapesHostileBase(t *testing.T) {
 
 func TestUIToolsCarryPanelLinks(t *testing.T) {
 	f := testAPI(t)
-	w := mcpPost(t, f, "tools/list", map[string]any{})
+	t.Run("legacy", func(t *testing.T) { checkPanelLinks(t, mcpPost(t, f, "tools/list", map[string]any{})) })
+	t.Run("sessionless", func(t *testing.T) { checkPanelLinks(t, mcpPost20260728(t, f, "tools/list", "", nil, true)) })
+}
+
+func checkPanelLinks(t *testing.T, w *httptest.ResponseRecorder) {
+	t.Helper()
 	var list struct {
 		Result struct {
 			Tools []struct {
@@ -221,7 +226,7 @@ func TestUIToolsCarryPanelLinks(t *testing.T) {
 		} `json:"result"`
 	}
 	if err := json.Unmarshal(w.Body.Bytes(), &list); err != nil || w.Code != 200 {
-		t.Fatalf("tools/list: %d %.500s (%v)", w.Code, w.Body, err)
+		t.Fatalf("tools/list: %d (%v)", w.Code, err)
 	}
 	want := map[string]string{
 		"publish_files": uiReleaseURI, "publish_archive": uiReleaseURI, "release_info": uiReleaseURI,
@@ -237,13 +242,15 @@ func TestUIToolsCarryPanelLinks(t *testing.T) {
 		}
 		seen[tool.Name] = true
 		entryPoint, hasEntryPoint := tool.Meta["openai/ui"]
+		ui, _ := tool.Meta["ui"].(map[string]any)
+		entries, hasEntries := ui["entrypoints"]
 		if tool.Name == "list_releases" {
 			wantEntryPoint := map[string]any{"entrypoints": []any{map[string]any{"type": "global"}}}
-			if !reflect.DeepEqual(entryPoint, wantEntryPoint) || tool.Title != "Releases" ||
+			if !reflect.DeepEqual(entries, wantEntryPoint["entrypoints"]) || !reflect.DeepEqual(entryPoint, wantEntryPoint) || tool.Title != "Releases" ||
 				!tool.Annotations.ReadOnly || len(tool.InputSchema.Required) != 0 {
 				t.Fatalf("invalid dashboard entry point: %+v", tool)
 			}
-		} else if hasEntryPoint {
+		} else if hasEntryPoint || hasEntries {
 			t.Fatalf("%s must not declare an entry point: %v", tool.Name, entryPoint)
 		}
 		if uri == "" {

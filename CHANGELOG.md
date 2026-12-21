@@ -10,6 +10,12 @@ Each release on GitHub also lists every commit and the issues it closed.
 
 ## [Unreleased]
 
+### Added
+
+- Hosts that read MCP Apps global entry points can offer the Releases dashboard
+  directly. The Claude Artifacts shortcut still works
+  ([#72](https://github.com/ArtemD/agent-fileserver/issues/72)).
+
 ### Fixed
 
 - Start correctly with Windows line endings in the publishing skill. Explain
