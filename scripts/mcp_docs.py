@@ -1,0 +1,155 @@
+#!/usr/bin/env python3
+"""Render public facts from an unconfigured, in-process MCP server."""
+
+import argparse
+import difflib
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+# Human-written summaries in task order, not fragments of the long SDK instructions.
+GUIDE = {
+    "server_info": "Check identity, limits, default expiry and free disk space",
+    "list_releases": "List recent releases with totals and expiry",
+    "release_info": "Inspect one release",
+    "publish_files": "Publish a few UTF-8 or base64 files",
+    "publish_archive": "Unpack a base64 ZIP, tar or tar.gz on the server",
+    "begin_upload": "Get a one-time ticket and a curl command for a large file or archive",
+    "upload_from_computer": "Pick a local file in the chat panel; without MCP Apps use `begin_upload`",
+    "set_expiry": "Change when a release is deleted; 0 keeps it forever",
+    "download_release": "Download a small release as inline base64",
+    "set_password": "Set a visitor password (username `viewer`)",
+    "reset_password": "Generate a new visitor password and return it once",
+    "remove_password": "Make a protected release public",
+    "delete_release": "Permanently delete a release",
+}
+
+
+def export():
+    with tempfile.TemporaryDirectory() as folder:
+        subprocess.run(["go", "test", "-count=1", "-run", "^TestMCPDocumentation$", "."],
+                       cwd=ROOT, env=dict(os.environ, FSERVER_TEST_DOCS_DIR=folder), check=True)
+        contract = Path(folder) / "contract.json"
+        if not contract.is_file():
+            raise ValueError("TestMCPDocumentation did not export contract.json; check the Go test name")
+        return json.loads(contract.read_bytes())
+
+
+def check_defaults(root, info):
+    upload = info["Upload"]
+    compose = (root / "compose.yaml").read_text()
+    example = (root / ".env.example").read_text()
+    for key, value in {
+        "FSERVER_MAX_UPLOAD_BYTES": upload["max_bytes"],
+        "FSERVER_MAX_EXTRACT_BYTES": upload["max_extract_bytes"],
+        "FSERVER_MAX_ENTRIES": upload["max_entries"],
+        "FSERVER_DEFAULT_EXPIRY_DAYS": info["default_expiry_days"],
+    }.items():
+        # Both the API and Caddy receive the upload cap.
+        count = 2 if key == "FSERVER_MAX_UPLOAD_BYTES" else 1
+        lines = re.findall(rf"^ +{key}:.*$", compose, re.M)
+        expected = key + ": $" + f"{{{key}:-{value}}}"
+        if [line.strip() for line in lines] != [expected] * count:
+            raise ValueError(f"compose.yaml: expected {count} default(s) for {key}={value}")
+        if re.findall(rf"^#? *{key}=.*$", example, re.M) != [f"# {key}={value}"]:
+            raise ValueError(f".env.example: expected # {key}={value}")
+
+
+def size(n):
+    for unit in ("B", "KiB", "MiB", "GiB"):
+        if n % 1024 or unit == "GiB":
+            return f"{n:,} {unit}"
+        n //= 1024
+
+
+def duration(seconds):
+    if seconds % 60:
+        return f"{seconds} seconds"
+    return f"{seconds // 60} minutes"
+
+
+def limits(data):
+    inline, upload = data["info"]["Limits"], data["info"]["Upload"]
+    days = data["info"]["default_expiry_days"]
+    expiry = f"{days} days" if days else "Never"
+    return f"""| Default | Value |
+|---|---|
+| New release expiry | {expiry} |
+| Inline publishing | {size(inline['max_upload_bytes'])} input, {size(inline['max_extract_bytes'])} extracted, {inline['max_entries']:,} objects |
+| Ticket upload | {size(upload['max_bytes'])} input, {size(upload['max_extract_bytes'])} extracted, {upload['max_entries']:,} objects |
+| Ticket lifetime | {duration(upload['ticket_seconds'])} |
+| Publishes per key across both paths | {inline['publish_limit']} per {duration(inline['publish_window_seconds'])} |
+| Inline download | {size(data['download'])} before base64 encoding |
+| Release list | Newest {data['list']:,} releases |"""
+
+
+def arguments(name, schema):
+    fields = schema.get("properties")
+    required = set(schema.get("required", []))
+    if not isinstance(fields, dict) or not required.issubset(fields):
+        raise ValueError(f"{name}: expected properties for all required arguments")
+    for key, field in fields.items():
+        if not isinstance(field.get("type"), str):
+            raise ValueError(f"{name}.{key}: expected one type; extend the argument renderer for this schema")
+
+    def cell(names):
+        return ", ".join(f"`{name}` ({fields[name]['type']})" for name in sorted(names)) or "—"
+
+    return f"{cell(required)} | {cell(fields.keys() - required)}"
+
+
+def replace_block(text, name, table):
+    start = f"<!-- BEGIN generated:{name} -->"
+    end = f"<!-- END generated:{name} -->"
+    if text.count(start) != 1 or text.count(end) != 1 or text.index(start) >= text.index(end):
+        raise ValueError(f"expected exactly one ordered {name} marker pair")
+    before, body = text.split(start)
+    old, after = body.split(end)
+    if "<!--" in old or not old.startswith("\n") or not old.endswith("\n"):
+        raise ValueError(f"invalid or nested {name} block")
+    return before + start + "\n\n" + table + "\n\n" + end + after
+
+
+def sync(root, data, write=False):
+    check_defaults(root, data["info"])
+    tools = {t["Name"]: t["InputSchema"] for t in data["tools"]}
+    if len(tools) != len(data["tools"]):
+        raise ValueError("duplicate tool name in tools/list")
+    if tools.keys() != GUIDE.keys():
+        raise ValueError(f"update GUIDE in scripts/mcp_docs.py for: {sorted(tools.keys() ^ GUIDE.keys())}")
+    guide = ["| Tool | Purpose |", "|---|---|"]
+    reference = ["| Tool | Required | Optional |", "|---|---|---|"]
+    for name, purpose in GUIDE.items():
+        guide.append(f"| `{name}` | {purpose} |")
+        reference.append(f"| `{name}` | {arguments(name, tools[name])} |")
+    changes = {}
+    for path, table in [("README.md", guide), ("docs/MCP.md", reference)]:
+        file = root / path
+        original = file.read_bytes().decode()
+        try:
+            updated = replace_block(original, "tools", "\n".join(table))
+            updated = replace_block(updated, "limits", limits(data))
+        except ValueError as exc:
+            raise ValueError(f"{path}: {exc}") from exc
+        if original != updated:
+            changes[file] = updated
+            if not write:
+                print("".join(difflib.unified_diff(original.splitlines(True), updated.splitlines(True), path, path)))
+    if changes and not write:
+        raise ValueError("stale MCP documentation; run make docs and review the diff")
+    for file, updated in changes.items():
+        file.write_bytes(updated.encode())
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--write", action="store_true", help="refresh the marked tables instead of checking")
+    args = parser.parse_args()
+    try:
+        sync(ROOT, export(), args.write)
+    except (ValueError, OSError, subprocess.CalledProcessError) as exc:
+        raise SystemExit(str(exc))

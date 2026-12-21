@@ -28,13 +28,15 @@ cp .env.example .env    # then edit
 | `FSERVER_VERSION` | Build-time only, not needed in `.env`. Version stamped into the image, shown by `server_info` and MCP; defaults to `dev` |
 | `FSERVER_NAMESPACE` | Optional label shown by `server_info` |
 | `FSERVER_EDGE_SUBNET`, `FSERVER_TRUSTED_PROXIES` | Only if `172.30.53.0/24` clashes on this host; keep in sync |
-| `FSERVER_MAX_UPLOAD_BYTES` | Optional. Largest `begin_upload` upload, default `1073741824` (1 GiB). Also Caddy's body cap on `/_upload` |
-| `FSERVER_MAX_EXTRACT_BYTES` | Optional. Largest total unpacked size of an uploaded archive, default `1073741824` (1 GiB) |
-| `FSERVER_MAX_ENTRIES` | Optional. Most files and directories in an uploaded archive, default `50000` (ZIP is limited to 65,534 anyway) |
-| `FSERVER_DEFAULT_EXPIRY_DAYS` | Optional. Days until a new release is deleted automatically, default `60`; `0` means new releases never expire. Range 0 to 3650. An agent can override it per release with `expires_in_days` or `set_expiry`; `server_info` shows it as `default_expiry_days` |
+| `FSERVER_MAX_UPLOAD_BYTES` | Optional. Largest `begin_upload` upload in bytes. Also Caddy's body cap on `/_upload` |
+| `FSERVER_MAX_EXTRACT_BYTES` | Optional. Largest total unpacked size of an uploaded archive in bytes |
+| `FSERVER_MAX_ENTRIES` | Optional. Most files and directories in an uploaded archive (ZIP is limited to 65,534 anyway) |
+| `FSERVER_DEFAULT_EXPIRY_DAYS` | Optional. Days until a new release is deleted automatically; `0` means new releases never expire. Range 0 to 3650. An agent can override it per release with `expires_in_days` or `set_expiry`; `server_info` shows it as `default_expiry_days` |
 | `COMPOSE_FILE` | Set to `compose.yaml:compose.direct.yaml` to make direct mode the default |
 
-These three limits do not change MCP inline publishing (100 MiB, 5,000 objects).
+See [default limits and expiry](MCP.md#limits-and-real-client-testing). Lowering
+any of the three upload limits below its inline cap also lowers the corresponding
+inline limit. Raising the upload limits cannot raise the inline caps.
 Raise them only if your disk can take it: above the 2 GiB free-space reserve, an
 archive upload needs about its size plus four times `FSERVER_MAX_EXTRACT_BYTES`,
 and a single-file upload needs about five times its size; otherwise the upload

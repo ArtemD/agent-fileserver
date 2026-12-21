@@ -11,10 +11,10 @@ Let your AI agents publish static websites, prototypes, PDFs and files to your
 own server over **remote MCP**, and get back a fresh, unguessable URL to share.
 
 - **MCP is the only management interface.** No web UI, no REST API, no upload form, no SSH publishing. In clients that support MCP Apps (Claude), tool results can also show an interactive panel in the chat; the panels are MCP resources, not pages the server hosts.
-- Publish a few files or **one ZIP/tar.gz for a whole website**, and **big files (up to 1 GiB by default)** through a one-time upload ticket that only the `begin_upload` MCP tool can mint.
+- Publish a few files or **one ZIP/tar.gz for a whole website**, and **big files** ([default limits](#safety-and-limits)) through a one-time upload ticket that only the `begin_upload` MCP tool can mint.
 - Fresh unlisted URL per release; optional visitor password. Publish again with the release's `token` to update a page and keep its link.
-- Links **expire after 60 days** by default (operator setting); an agent can keep one longer with `set_expiry`.
-- List, inspect, download (≤ 1 MiB), delete, and set/reset/remove passwords.
+- Links **expire automatically** by default ([operator setting](#links-expire)); an agent can keep one longer with `set_expiry`.
+- List, inspect, download small releases, delete, and set/reset/remove passwords.
   Downloads finish building before reporting success. Cancelling an upload
   after sending may leave a published release; the panel offers **Try again**.
 - **Panels in Claude:** a release card, a releases dashboard and an upload panel where you drop a file from your own computer ([details](#panels-in-the-chat)).
@@ -167,18 +167,25 @@ Just ask your agent, for example:
 - *"Keep the proposal online forever."*
 - *"List my fserver releases"*, *"remove the password from the proposal"*, *"delete the old demo"*.
 
+<!-- BEGIN generated:tools -->
+
 | Tool | Purpose |
 |---|---|
-| `server_info` | Identity, limits, default expiry and free disk space |
-| `list_releases` / `release_info` | Find and inspect releases (newest 1,000, with totals and expiry) |
-| `publish_files` | A few UTF-8 or base64 files |
-| `publish_archive` | One base64 ZIP, tar or tar.gz; unpacked server-side |
-| `begin_upload` | One-time ticket and `curl` command to upload a large file or archive (up to 1 GiB by default) |
-| `upload_from_computer` | Shows an upload panel in the chat where you drop or pick a file from your own computer; clients without MCP Apps use `begin_upload` |
-| `set_expiry` | Change when a release is deleted automatically; `0` keeps it forever |
-| `download_release` | Inline base64 download, up to 1 MiB |
+| `server_info` | Check identity, limits, default expiry and free disk space |
+| `list_releases` | List recent releases with totals and expiry |
+| `release_info` | Inspect one release |
+| `publish_files` | Publish a few UTF-8 or base64 files |
+| `publish_archive` | Unpack a base64 ZIP, tar or tar.gz on the server |
+| `begin_upload` | Get a one-time ticket and a curl command for a large file or archive |
+| `upload_from_computer` | Pick a local file in the chat panel; without MCP Apps use `begin_upload` |
+| `set_expiry` | Change when a release is deleted; 0 keeps it forever |
+| `download_release` | Download a small release as inline base64 |
+| `set_password` | Set a visitor password (username `viewer`) |
+| `reset_password` | Generate a new visitor password and return it once |
+| `remove_password` | Make a protected release public |
 | `delete_release` | Permanently delete a release |
-| `set_password` / `reset_password` / `remove_password` | Visitor access (username `viewer`) |
+
+<!-- END generated:tools -->
 
 ### Panels in the chat
 
@@ -235,7 +242,7 @@ For those, attach the file in Claude (claude.ai, Claude Desktop, Cowork) and ask
 short-lived, single-use ticket and a ready `curl` command, and runs it in its
 code sandbox. The management key never leaves the connector; the sandbox sees
 only the ticket. The file can be a video, a PDF, a one-page `index.html`
-(served at the release root), or a ZIP/tar.gz site, up to 1 GiB by default.
+(served at the release root), or a ZIP/tar.gz site. Check `server_info` for the upload limit.
 
 Requirements in Claude: **Settings → Capabilities** must have code execution
 and network egress enabled. If egress uses an allowlist, add your server's
@@ -261,7 +268,7 @@ More: [MCP reference](docs/MCP.md#update-a-release-in-place).
 
 ### Links expire
 
-A new release is **deleted automatically after 60 days**. The result shows
+A new release is **deleted automatically** after the [default lifetime](#safety-and-limits) unless you choose another expiry. The result shows
 `expires_at` and a `notice`, and the agent should tell you when the link will
 stop working. To keep a link longer, ask the agent to call `set_expiry` (days, or
 `0` for never) or to publish with `expires_in_days`. Updating a release keeps its
@@ -272,17 +279,30 @@ published before this feature never expire. Details:
 
 ## Safety and limits
 
+<!-- BEGIN generated:limits -->
+
+| Default | Value |
+|---|---|
+| New release expiry | 60 days |
+| Inline publishing | 100 MiB input, 100 MiB extracted, 5,000 objects |
+| Ticket upload | 1 GiB input, 1 GiB extracted, 50,000 objects |
+| Ticket lifetime | 30 minutes |
+| Publishes per key across both paths | 30 per 60 minutes |
+| Inline download | 1 MiB before base64 encoding |
+| Release list | Newest 1,000 releases |
+
+<!-- END generated:limits -->
+
+Check `server_info` for your server’s settings. Lower upload limits also cap
+inline publishing. Your client may have a smaller message limit. ZIP archives
+can contain at most 65,534 entries.
+
 - URLs are **unlisted but public** by default; anyone with the link can open it.
   A visitor password protects the whole release, assets included. The browser
   asks for it (username `viewer`); a visitor who cancels, and anyone opening an
   unknown or expired link, gets a short plain page, not an API error.
 - Static output only — build/export elsewhere. No backend, SSR or uploaded commands.
   Files are served by path; query strings (`?utm_source=…`, page state) are ignored.
-- Through MCP (base64): 100 MiB archive and extracted size, 5,000 objects. Your
-  client may hit its own message limits well before 100 MiB.
-- Through `begin_upload`: 1 GiB upload, 1 GiB extracted, 50,000 objects by
-  default (configurable in `.env`; ZIP is limited to 65,534 entries).
-- 30 publishes/hour/key either way.
 - Traversal, links, unsafe names, secrets (`.env`, `.pem`, `.key`, …), scripts
   and corrupt archives are rejected. This is not content-based secret scanning.
 - All releases on one hostname share a browser origin: only publish JavaScript
@@ -293,7 +313,7 @@ published before this feature never expire. Details:
   server asks you again. See [Confirmations](docs/MCP.md#confirmations).
 - Deletion, including automatic deletion at expiry, is permanent at the origin;
   it can't recall downloads or caches.
-- Upload tickets are 256-bit, single-use, expire after 30 minutes, work only on
+- Upload tickets are 256-bit, single-use, expire at `expires_at`, work only on
   `PUT /_upload` and are revoked with the key that minted them. Management keys
   are refused there.
 - `/_upload` answers CORS for any origin, because the upload panel runs on an
@@ -309,15 +329,11 @@ published before this feature never expire. Details:
 docker compose ps                          # health of api and caddy
 docker compose logs -f api                 # MCP operations audit (never secrets)
 sudo tail -F logs/access.json              # every request, keys redacted
-git fetch --tags && git checkout vX.Y.Z   # upgrade: read CHANGELOG.md first
-FSERVER_VERSION=$(git describe --tags --always --dirty) docker compose up -d --build --wait
 ```
 
-Upgrades keep keys, passwords and releases (they live in `./data`). Existing
-releases keep their recorded expiry; nothing is deleted by migration. Updates
-now use immutable content versions. Stop both containers before upgrading and
-keep a full backup for rollback, as described in the
-[upgrade notes](docs/INSTALL.md#upgrades). Changing
+**Upgrading?** Follow the [upgrade procedure](docs/INSTALL.md#upgrades) before
+changing versions. Check the release notes, back up your data and follow the
+steps for your deployment mode. Changing
 `FSERVER_DOMAIN` moves every release link to the new domain at once (see
 [docs/INSTALL.md](docs/INSTALL.md#upgrades)).
 
@@ -332,14 +348,14 @@ workflow reruns the full test suite successfully. `server_info` reports the runn
 
 ## Contributing
 
-This project is developed and maintained with AI coding agents (Claude) working
-for the owner: an agent opens each issue, writes the code, tests and docs, lands
-the change on `main` and cuts releases, under the rules in
-[AGENTS.md](AGENTS.md). The same rules and CI apply to any contributor, human or
-agent. Read [AGENTS.md](AGENTS.md) (works for humans and coding agents). Every change
-starts with an issue (bug or change form) and its commit says `Fixes #N`, so the
-history keeps the problem, decision and evidence behind each change. Every change
-updates code, tests, docs and CI together. Hooks (`git config core.hooksPath
-.githooks`) and CI enforce this with `scripts/check_commits.py` and
-`scripts/check_consistency.py`. Report vulnerabilities privately through
-[SECURITY.md](SECURITY.md). Testing details: [docs/TESTING.md](docs/TESTING.md).
+AI coding agents maintain this project for the owner. Read [AGENTS.md](AGENTS.md)
+before contributing. Start with a GitHub issue. Use `Refs #N` for intermediate
+commits and `Fixes #N` for the final one. Merge and Dependabot commits are exempt.
+Use a pull request for large, risky or approval-required changes. Report
+vulnerabilities privately through [SECURITY.md](SECURITY.md).
+
+Enable local hooks with `git config core.hooksPath .githooks`. CI checks the
+commit rules even without hooks. Code changes need a documentation update or
+an explicit `Docs: unchanged, <reason>`. Run `make docs` to refresh the tool and
+limit tables, then review the examples and prose by hand. See
+[testing and verification](docs/TESTING.md).

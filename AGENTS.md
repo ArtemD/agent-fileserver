@@ -24,6 +24,9 @@ each key belongs to.
 
 ```sh
 git config core.hooksPath .githooks       # once per clone: commit-msg and pre-push checks
+make doctor                               # report prerequisites; see docs/TESTING.md
+make docs-check                           # read-only; make docs refreshes generated tables
+make verify                               # lint, Go race and panel tests; not the live stack
 python3 scripts/check_release.py --self-test # offline release gate checks
 python3 scripts/check_consistency.py      # docs/tests/CI drift, container hardening, repo hygiene
 python3 scripts/check_commits.py --verify-issues -- origin/main..HEAD   # what pre-push and CI run
@@ -42,7 +45,7 @@ node tests/ui_upload.test.mjs             # (see docs/TESTING.md)
 docker compose down
 ```
 
-Live tests publish through MCP via `tests/mcp_fixture.py` and clean up after
+Run live tests only on a disposable test host. Live tests publish through MCP via `tests/mcp_fixture.py` and clean up after
 themselves. Details: docs/TESTING.md.
 
 ## Layout
@@ -55,6 +58,9 @@ themselves. Details: docs/TESTING.md.
 | `Dockerfile` | Go service image (UID 10001), embeds `ui/` and `skills/`; Caddy uses the official image |
 | `deploy/caddy/` | `Caddyfile.proxy`, `Caddyfile.direct`, shared `routes.caddy` |
 | `scripts/exe-dev-up.sh` | One-shot setup on an exe.dev VM |
+| `Makefile` | Shared local and CI checks; live integration requires a disposable test host |
+| `scripts/mcp_docs.py` | Generate or check marked MCP tables and compare deployment defaults |
+| `scripts/test_mcp_docs.py` | Regression tests on temporary copies of the reference docs |
 | `scripts/check_consistency.py` | CI guard for drift, hardening, forbidden files and doc links |
 | `scripts/check_release.py` | Verify main Tests and Security runs and jobs for the release SHA |
 | `scripts/check_commits.py` | Commit guard: issue link, message format, noreply emails, docs in sync |
@@ -93,7 +99,10 @@ A change is not finished until **all** of these are updated in the same commit:
    commit that changes code, deployment, scripts or CI without touching docs,
    unless it says why on its own line: `Docs: unchanged, <reason>` (a pure
    refactor, a test-only fix). Before committing, reread the docs the change
-   touches and fix anything that is now wrong, not only what is missing. A change
+   touches and fix anything that is now wrong, not only what is missing.
+   Update tool summaries in `scripts/mcp_docs.py` and run `make docs` for tool or
+   limit changes. Do not edit the generated tables by hand. Check the surrounding
+   prose and examples separately. A change
    users, operators or agents can notice also gets a line under `## [Unreleased]`
    in `CHANGELOG.md` (Added, Changed, Deprecated, Removed, Fixed, Security), with
    its issue link; say what to do when a client or operator must act.
@@ -293,5 +302,6 @@ diff and reruns every check before committing.
   repository's binary and compose files otherwise, and say in the commit how
   the live tests were run. Never commit such workarounds or relax hardening.
 
-**Reporting.** Say what was verified and how (commands and results), what was
-skipped and why, and what is still open.
+**Reporting.** Map each issue acceptance criterion to a command and result or
+review evidence. State what was skipped, why and what remains open. Record
+public-safe verification in the issue; never attach private logs.

@@ -783,23 +783,42 @@ func TestManagementKeyHeaderAlternatives(t *testing.T) {
 	}
 }
 
-// TestMCPToolNames prints the registered tools; scripts/check_consistency.py
-// reads them to verify every tool is documented and tested.
-func TestMCPToolNames(t *testing.T) {
-	f := testAPI(t)
+// TestMCPDocumentation exports only public contracts, never fixture credentials,
+// disk observations or a deployment's environment. testAPI uses smaller limits.
+func TestMCPDocumentation(t *testing.T) {
+	f := testAPIWithConfig(t, apiConfig{DefaultExpiryDays: defaultExpiryDays})
 	w := mcpPost(t, f, "tools/list", map[string]any{})
-	var result struct {
+	var response struct {
 		Result struct {
 			Tools []struct {
-				Name string `json:"name"`
-			} `json:"tools"`
-		} `json:"result"`
+				Name        string
+				InputSchema json.RawMessage
+			}
+			NextCursor string
+		}
 	}
-	if err := json.Unmarshal(w.Body.Bytes(), &result); err != nil || len(result.Result.Tools) == 0 {
-		t.Fatalf("tools/list: %d %.300s", w.Code, w.Body)
+	if err := json.Unmarshal(w.Body.Bytes(), &response); err != nil || len(response.Result.Tools) == 0 || response.Result.NextCursor != "" {
+		t.Fatalf("expected a complete tools/list response (status %d): %v", w.Code, err)
 	}
-	for _, tool := range result.Result.Tools {
-		t.Logf("TOOL %s", tool.Name)
+	var info struct {
+		Limits map[string]int64
+		Upload map[string]int64
+		Expiry int `json:"default_expiry_days"`
+	}
+	if err := json.Unmarshal(mcpTool(t, f, "server_info", map[string]any{}, false), &info); err != nil {
+		t.Fatal(err)
+	}
+	if dir := os.Getenv("FSERVER_TEST_DOCS_DIR"); dir != "" {
+		out, err := os.OpenFile(dir+"/contract.json", os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer out.Close()
+		if err := json.NewEncoder(out).Encode(map[string]any{
+			"tools": response.Result.Tools, "info": info, "download": mcpInlineBytes, "list": mcpListMax,
+		}); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 
