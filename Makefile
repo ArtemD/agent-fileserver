@@ -36,6 +36,7 @@ lint:
 	python3 scripts/check_release.py --self-test
 	python3 scripts/check_consistency.py
 	python3 -B scripts/test_mcp_docs.py
+	python3 -B scripts/test_pr_flow.py
 	@dir="$$(mktemp -d)"; trap 'rm -rf "$$dir"' EXIT; PYTHONPYCACHEPREFIX="$$dir" python3 -m py_compile scripts/*.py tests/*.py
 	@for file in scripts/exe-dev-up.sh .githooks/commit-msg .githooks/pre-push; do sh -n "$$file"; done
 

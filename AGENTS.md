@@ -62,6 +62,8 @@ themselves. Details: docs/TESTING.md.
 | `scripts/mcp_docs.py` | Generate or check marked MCP tables and compare deployment defaults |
 | `scripts/test_mcp_docs.py` | Regression tests on temporary copies of the reference docs |
 | `scripts/check_consistency.py` | CI guard for drift, hardening, forbidden files and doc links |
+| `scripts/pr_flow.py` | Local maintainer: open a PR, verify main rules, record independent review and merge the reviewed SHA |
+| `scripts/test_pr_flow.py` | Offline pull request and merge refusal tests |
 | `scripts/check_release.py` | Verify main Tests and Security runs and jobs for the release SHA |
 | `scripts/check_commits.py` | Commit guard: issue link, message format, noreply emails, docs in sync |
 | `.githooks/` | `commit-msg` and `pre-push` hooks that run `check_commits.py` |
@@ -205,10 +207,11 @@ old shared one). If a check fails, roll back as the notes say and report.
 
 The project is maintained by a coding agent working for the owner: the owner
 states what the software should do, and the agent drives everything else, from
-issue to release, following this file. There are no pull requests for routine
-work: commits go to `main` once every check passes, and the issue plus the commit
-are the record of why. Open a pull request instead for a change under "Ask
-first", or a large or risky one the owner should review before it lands.
+issue to release, following this file. Every change goes through a pull request
+(PR). The lead opens, verifies and merges it without asking for routine approval.
+Ask the owner before changing scope under "Ask first", weakening safeguards,
+adding exceptions or changing the delivery rules. Never treat a review as
+owner approval. See [reviewed delivery](docs/TESTING.md#reviewed-delivery).
 
 1. **Open the issue first** with the bug or change form (web), or with
    `gh issue create --label bug|enhancement --title "…" --body-file FILE`, where
@@ -231,8 +234,20 @@ first", or a large or risky one the owner should review before it lands.
    addresses: `git config user.email ID+LOGIN@users.noreply.github.com`.
 3. **Update the issue** if the root cause or decision changed while working, so
    the issue and the commit tell the same story.
-4. **Push.** `pre-push` re-checks the commits and that each issue exists and fills
-   its form; CI checks the pushed range again. Merge and Dependabot commits are exempt.
+4. **Deliver the reviewed change.** Work on one topic branch from current
+   `origin/main`. Push that branch, never `main`. Use `scripts/pr_flow.py open`
+   with a public-safe summary and verification plan. Get an independent Opus
+   code review of the exact PR head against the issue, including tests removed
+   or weakened, CI, credentials, data compatibility and the approval boundary.
+   Fix findings and re-review each changed head. No reviewer available means
+   stop before merging. Do not copy the private report to GitHub.
+
+   Check CI on the exact head. Run the read-only `land` preview, then use
+   `--opus-passed` only after the actual passing review. Use `--owner-approved`
+   only for explicitly authorised scope. A moved head or base needs fresh
+   checks and review. Use merge commits only. Verify both main workflows on
+   the returned merge SHA with `check_release.py` before moving on. Record
+   evidence in the issue. Apply the same rules to dependency changes.
 5. **Release** once user-visible changes are on `main` and CI is green there; do
    not let them sit unreleased. Versions follow Semantic Versioning: while the
    major version is 0, a minor release adds or changes behaviour (including any
@@ -243,11 +258,10 @@ first", or a large or risky one the owner should review before it lands.
       links at the bottom. Check that every upgrade note for this release in
       docs/INSTALL.md names X.Y.Z. Commit it as `Release vX.Y.Z` with `Refs #N` for the
       release issue, or as part of the last change of the release.
-   2. Push the release commit to `main` **without the tag**. Wait for Tests
-      and Security to pass on that exact commit. Before tagging or dispatching,
-      check `python3 scripts/check_release.py --repo ArtemD/agent-fileserver --sha "$(git rev-parse HEAD)"`.
-      Tag that commit and push the tag:
-      `git tag -a vX.Y.Z -m "vX.Y.Z" && git push origin vX.Y.Z`. Where tags
+   2. Merge the release PR through step 4 **without the tag**. Fetch origin
+      and confirm that the verified merge SHA is still `origin/main`. Never
+      tag the topic head. Tag the verified merge and push that tag:
+      `git tag -a vX.Y.Z <merge-sha> -m "vX.Y.Z" && git push origin vX.Y.Z`. Where tags
       cannot be pushed (some cloud agent sandboxes drop tag pushes), run the
       Release workflow manually on `main` instead, with input `version: X.Y.Z`
       (GitHub Actions "Run workflow", or the API); it creates the tag on the
@@ -290,8 +304,8 @@ diff and reruns every check before committing.
   `gh api 'repos/{owner}/{repo}'` answers. Only when `gh` is missing or cannot
   reach the REST API: confirm through the GitHub API or MCP tools that each
   referenced issue exists and fills its form, run
-  `python3 scripts/check_commits.py -- origin/main..HEAD`, then push with
-  `git -c core.hooksPath=/dev/null push`. CI repeats the full check.
+  `python3 scripts/check_commits.py -- origin/main..HEAD`, then push only the topic branch with
+  `git -c core.hooksPath=/dev/null push origin HEAD`. Never push `main`. CI repeats the full check.
 - Tag pushes refused: release with a manual run of the Release workflow (step 5
   of the Git section). If dispatching is refused too, ask the owner to start it
   from the Actions tab with the version, and check the release afterwards.

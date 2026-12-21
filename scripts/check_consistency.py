@@ -179,7 +179,7 @@ workflow = read(".github/workflows/test.yml")
 makefile = read("Makefile")
 for target, commands in {
     "lint": ("go vet .", "gofmt -l", "go mod verify", "python3 scripts/check_consistency.py",
-             "scripts/test_mcp_docs.py", "py_compile", "scripts/exe-dev-up.sh .githooks/commit-msg .githooks/pre-push", "sh -n"),
+             "scripts/test_mcp_docs.py", "scripts/test_pr_flow.py", "py_compile", "scripts/exe-dev-up.sh .githooks/commit-msg .githooks/pre-push", "sh -n"),
     "test": ("go test -race .", "FSERVER_TEST_CADDY_BIN"),
     "ui-test": ("tests/ui_*.test.mjs", 'node "$$test"'),
     "integration": ("FSERVER_DISPOSABLE_HOST", "FSERVER_TEST_LARGE=1",
@@ -204,6 +204,8 @@ for command in ("FSERVER_TEST_CADDY_BIN:", "FSERVER_DISPOSABLE_HOST:",
         fail(f"CI workflow does not run: {command}")
 workflows = [p for p in tracked() if p.startswith(".github/workflows/") and p.endswith(".yml")]
 for path in workflows:
+    if re.search(r"\b(?:statuses\s*:\s*write|write-all)\b", read(path)):
+        fail(f"{path}: workflows must not write the independent review status")
     for use in re.findall(r"uses:\s*([^\s#]+)", read(path)):
         if use.startswith("./.github/workflows/"):
             continue
@@ -334,6 +336,8 @@ if versions != sorted(versions, reverse=True) or len(set(versions)) != len(versi
 for name, _ in headings:
     if not re.search(r"^\[" + re.escape(name) + r"\]: https://", changelog, re.M):
         fail(f"CHANGELOG.md has no comparison link for [{name}]")
+if "scripts/pr_flow.py" not in agents or "scripts/test_pr_flow.py" not in testing:
+    fail("document the reviewed delivery flow and offline tests")
 if "CHANGELOG.md" not in readme or "CHANGELOG.md" not in agents:
     fail("README.md and AGENTS.md must point to CHANGELOG.md")
 
