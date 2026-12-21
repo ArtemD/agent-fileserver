@@ -322,6 +322,57 @@ it outside the repository as above (CI uses `$RUNNER_TEMP/pw`). Use another
   send nothing. The card and dashboard tests also check that the reported height
   grows with the content and shrinks again.
 
+## Reviewed delivery
+
+Work from a trusted maintainer checkout. Do not execute code from a contributor
+with write credentials. Review outside contributions as patches in isolation,
+then put accepted changes on a same-repository branch. Use the independent
+reviewer on the complete diff from main, not only the last commit. Obtain actual
+owner consent for the scope listed in AGENTS.md before implementation.
+
+1. Start a topic branch from current main. Commit with the issue reference,
+   run the checks above and push the branch. Run
+   `python3 -B scripts/pr_flow.py open --title 'Change summary' --body-file FILE`
+   using a reviewed, public-safe PR description stored outside the checkout.
+2. Compare the PR head with `git rev-parse HEAD`. Get an independent Opus review
+   of that SHA. Check the latest Tests and Security runs for that head. Use the
+   exact workflow run IDs when waiting, not a moving PR number.
+3. Preview with `python3 -B scripts/pr_flow.py land NUMBER FULL_SHA`. Add
+   `--owner-approved` for an explicitly approved consequential change, including
+   sensitive paths (CI, guards, dependencies, deployment, key security code).
+   This is a minimum path check, not a substitute for scope review. Split PRs
+   above 100 files. Do not use the flag just because the command stopped.
+4. After the preview passes, repeat with `--opus-passed`. **This publishes a
+   review record and merges.** It posts a short owner comment, creates the
+   `agent-review` commit status linking it, then requests a merge commit with
+   the reviewed head as a precondition. A changed head invalidates the review.
+   If main moves, update the branch, rerun checks and review the new commit.
+   On an ambiguous response, inspect the PR and main before retrying.
+5. Fetch origin. Run `python3 scripts/check_release.py --repo ArtemD/agent-fileserver --sha MERGE_SHA`
+   after both main runs finish. Report evidence for the issue. If a check fails,
+   fix it through another reviewed PR before taking new work.
+
+The review record is a maintainer attestation, not a second GitHub identity or
+proof of which model ran. The helper does not launch a reviewer. Keep review
+and merge credentials outside Actions. Prefer a repository-scoped maintainer
+credential with read access to rules but no administration writes. The owner
+manages rules separately.
+
+`python3 -B scripts/pr_flow.py rules` prints the additional ruleset generated
+from `REQUIRED` in `scripts/check_release.py`. GitHub requires an up-to-date PR,
+resolved conversations, merge commits, all ten GitHub Actions jobs and the
+review status. Zero GitHub approvals avoids self-approval in this one-owner
+project. Keep the existing deletion, force-push and tag rules, with no bypass.
+`python3 -B scripts/pr_flow.py check` reads the effective branch rules. It
+requires a visible, empty delivery bypass list. When changing
+job names, coordinate the matching rules update with the owner and check the
+new names against the PR. If a rule blocks delivery, stop and escalate; do not
+switch it off, override a failed check or push directly.
+
+Run `python3 -B scripts/test_pr_flow.py` offline (also in `make lint`). Fake
+GitHub responses cover exact-SHA merges, dry runs, missing rules, incomplete
+or failed jobs, sensitive renames, wrong actors, forks and stale revisions.
+
 ## CI
 
 `.github/workflows/test.yml` (push to `main`, pull requests, and called by
@@ -347,8 +398,8 @@ with the Go version pinned in `Dockerfile`, not just the newest local Go.
 with a `version` input. Both paths rerun `test.yml`, then use a read-only job
 to verify the main push and latest main run of Tests and Security for that
 exact commit. A later failed scheduled scan blocks an earlier green push.
-Missing, incomplete, skipped or failed jobs stop publication. Push the release
-commit first. Wait for both main workflows to pass before pushing the tag or
+Missing, incomplete, skipped or failed jobs stop publication. Merge the release
+PR first. Wait for both main workflows on the merge SHA before pushing the tag or
 starting a manual release. If a tag run fails temporarily, fix the cause and
 rerun the failed jobs of that same Release run. A manual dispatch will refuse
 an existing tag. For a code fix, publish a new patch. Never move a tag.
@@ -357,7 +408,7 @@ A successful CodeQL job does not mean that all alerts are resolved.
 
 Run `python3 scripts/check_release.py --self-test` offline. To check a main
 commit without publishing, run
-`python3 scripts/check_release.py --repo ArtemD/agent-fileserver --sha "$(git rev-parse HEAD)"`
+`python3 scripts/check_release.py --repo ArtemD/agent-fileserver --sha "$(git rev-parse origin/main)"`
 with GitHub CLI read access to Actions. Only after verification does Release publish a
 GitHub release from the version's `CHANGELOG.md` section, listing the commits and
 the issues they closed (a manual run creates the tag on the tested commit). Deployment stays a manual `git checkout vX.Y.Z` on the server

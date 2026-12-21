@@ -351,8 +351,11 @@ workflow reruns the full test suite successfully. `server_info` reports the runn
 AI coding agents maintain this project for the owner. Read [AGENTS.md](AGENTS.md)
 before contributing. Start with a GitHub issue. Use `Refs #N` for intermediate
 commits and `Fixes #N` for the final one. Merge and Dependabot commits are exempt.
-Use a pull request for large, risky or approval-required changes. Report
-vulnerabilities privately through [SECURITY.md](SECURITY.md).
+All changes go through a pull request. The maintainer obtains independent
+review, records the reviewed commit and merges only after Tests and Security
+pass. The owner still decides changes to permissions, dependencies and other
+[approval-required scope](AGENTS.md#boundaries). Report vulnerabilities
+privately through [SECURITY.md](SECURITY.md).
 
 Enable local hooks with `git config core.hooksPath .githooks`. CI checks the
 commit rules even without hooks. Code changes need a documentation update or

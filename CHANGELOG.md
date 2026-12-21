@@ -12,6 +12,8 @@ Each release on GitHub also lists every commit and the issues it closed.
 
 ### Changed
 
+- Route all changes through reviewed pull requests with checks tied to the
+  proposed commit. [#78](https://github.com/ArtemD/agent-fileserver/issues/78)
 - Check the README and MCP tables against the server and share verification
   commands between developers and CI. The README now links to the full upgrade
   procedure instead of a partial command sequence. [#76](https://github.com/ArtemD/agent-fileserver/issues/76)
