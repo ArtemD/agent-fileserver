@@ -24,6 +24,7 @@ each key belongs to.
 
 ```sh
 git config core.hooksPath .githooks       # once per clone: commit-msg and pre-push checks
+python3 scripts/check_release.py --self-test # offline release gate checks
 python3 scripts/check_consistency.py      # docs/tests/CI drift, container hardening, repo hygiene
 python3 scripts/check_commits.py --verify-issues -- origin/main..HEAD   # what pre-push and CI run
 go test -race .
@@ -55,9 +56,10 @@ themselves. Details: docs/TESTING.md.
 | `deploy/caddy/` | `Caddyfile.proxy`, `Caddyfile.direct`, shared `routes.caddy` |
 | `scripts/exe-dev-up.sh` | One-shot setup on an exe.dev VM |
 | `scripts/check_consistency.py` | CI guard for drift, hardening, forbidden files and doc links |
+| `scripts/check_release.py` | Verify main Tests and Security runs and jobs for the release SHA |
 | `scripts/check_commits.py` | Commit guard: issue link, message format, noreply emails, docs in sync |
 | `.githooks/` | `commit-msg` and `pre-push` hooks that run `check_commits.py` |
-| `.github/workflows/` | `test.yml` (actionlint, commits, unit, live stack), `security.yml` (govulncheck, CodeQL, weekly), `release.yml` (tag push or manual run on main → tests → GitHub release) |
+| `.github/workflows/` | `test.yml` (actionlint, commits, unit, live stack), `security.yml` (govulncheck, CodeQL, weekly), `release.yml` (tag push or manual run on main → tests → verify main checks → GitHub release) |
 | `.github/ISSUE_TEMPLATE/` | Bug and change issue forms; vulnerabilities go to private advisories |
 | `main.go`, `cli_management.go` | Key admin CLI, `serve`, `healthcheck`, stale-socket recovery |
 | `mcp.go` | MCP tools; the only management surface |
@@ -106,7 +108,8 @@ A change is not finished until **all** of these are updated in the same commit:
 3. **CI/CD.** `.github/workflows/test.yml` runs every automated check and every
    live test against the real compose stack; add new ones there. `security.yml`
    scans dependencies and code; `release.yml` publishes a `vX.Y.Z` tag only after
-   `test.yml` passes. Pin actions to full commit SHAs and images to exact versions;
+   `test.yml` passes and main Tests and Security pass for the exact commit.
+   Pin actions to full commit SHAs and images to exact versions;
    every workflow has a README badge.
 4. **Deployment.** Compose, Dockerfile and Caddy changes keep both modes valid
    (`docker compose config`, `caddy validate`) and keep the hardening that
@@ -237,7 +240,8 @@ first", or a large or risky one the owner should review before it lands.
       Release workflow manually on `main` instead, with input `version: X.Y.Z`
       (GitHub Actions "Run workflow", or the API); it creates the tag on the
       tested commit.
-   3. `release.yml` reruns the full test suite on that commit, then publishes a
+   3. `release.yml` reruns the full test suite on that commit, verifies main
+      Tests and Security for that same commit, then publishes a
       GitHub release whose notes are the changelog section plus every commit and
       closed issue. It fails without a changelog section for the version, and a
       manual run also fails off `main`, for a malformed version or an existing tag. Check that

@@ -30,6 +30,8 @@ Each release on GitHub also lists every commit and the issues it closed.
 
 ### Security
 
+- Require successful Tests and Security on the exact main commit before publishing
+  a GitHub release ([#73](https://github.com/ArtemD/agent-fileserver/issues/73)).
 - Build the Go service with Go 1.27.5 for standard library security fixes
   ([#62](https://github.com/ArtemD/agent-fileserver/issues/62)).
 

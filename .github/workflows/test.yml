@@ -43,6 +43,7 @@ jobs:
           AFTER: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           python3 scripts/check_commits.py --self-test
+          python3 scripts/check_release.py --self-test
           if git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
             python3 scripts/check_commits.py --verify-issues -- "$BEFORE..$AFTER"
           else

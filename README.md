@@ -327,7 +327,8 @@ Versions follow [Semantic Versioning](https://semver.org/).
 [CHANGELOG.md](CHANGELOG.md) lists what changed in each version and anything an
 operator or agent must do when upgrading. A version is published on
 [GitHub Releases](https://github.com/ArtemD/agent-fileserver/releases) only after
-the full test suite passes on its tag. `server_info` reports the running version.
+Tests and Security pass on that exact commit on `main` and the release
+workflow reruns the full test suite successfully. `server_info` reports the running version.
 
 ## Contributing
 

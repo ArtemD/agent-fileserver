@@ -175,6 +175,7 @@ for command in ("go test -race .", "FSERVER_TEST_CADDY_BIN:", "go vet .", "gofmt
                 "python3 scripts/check_consistency.py", "py_compile", "sh -n scripts/exe-dev-up.sh",
                 "docker compose config -q", "compose.direct.yaml config -q", "caddy validate",
                 "docker compose up -d --build --wait",
+                "scripts/check_release.py --self-test",
                 "scripts/check_commits.py --self-test", "scripts/check_commits.py --verify-issues",
                 ".githooks/commit-msg .githooks/pre-push", "rhysd/actionlint:",
                 "tests/ui_*.test.mjs", "playwright@1.",
@@ -197,6 +198,19 @@ for path in workflows:
     if re.search(r"cancel-in-progress:\s*true", read(path)):
         fail(f"{path} must not cancel runs on main: use cancel-in-progress only for pull requests")
 release_workflow = read(".github/workflows/release.yml")
+for job, required in {
+    "tests": ("needs: preflight", "uses: ./.github/workflows/test.yml"),
+    "verify": ("needs: tests", "actions: read",
+               'run: python3 scripts/check_release.py --repo "$GITHUB_REPOSITORY" --sha "$GITHUB_SHA"'),
+    "release": ("needs: [tests, verify]", "contents: write"),
+}.items():
+    block = re.search(rf"^  {job}:\n((?:    .*\n|\n)+)", release_workflow, re.M)
+    lines = [line.strip() for line in block[1].splitlines()] if block else []
+    if not all(item in lines for item in required) or any(
+            line.startswith(("if:", "- if:", "continue-on-error:")) for line in lines):
+        fail(f"release.yml: {job} must require successful checks on the release commit")
+if release_workflow.count("contents: write") != 1 or "actions: write" in release_workflow:
+    fail("release.yml: only publication needs write access")
 if "docs/INSTALL.md#upgrades" not in release_workflow or "required backup" not in release_workflow:
     fail("release notes must link to the upgrade procedure and require its backup")
 if "echo \"Upgrade: " in release_workflow:

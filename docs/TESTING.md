@@ -311,7 +311,17 @@ the service and run `go run golang.org/x/vuln/cmd/govulncheck@v1.9.0 .`
 with the Go version pinned in `Dockerfile`, not just the newest local Go.
 
 `.github/workflows/release.yml` runs on a `vX.Y.Z` tag, or manually on `main`
-with a `version` input: it calls `test.yml`, and only if that passes publishes a
+with a `version` input. Both paths rerun `test.yml`, then use a read-only job
+to verify the main push and latest main run of Tests and Security for that
+exact commit. A later failed scheduled scan blocks an earlier green push.
+Missing, incomplete, skipped or failed jobs stop publication. Fix the cause
+and rerun the failed checks before retrying Release. Do not move a tag.
+A successful CodeQL job does not mean that all alerts are resolved.
+
+Run `python3 scripts/check_release.py --self-test` offline. To check a main
+commit without publishing, run
+`python3 scripts/check_release.py --repo ArtemD/agent-fileserver --sha "$(git rev-parse HEAD)"`
+with GitHub CLI read access to Actions. Only after verification does Release publish a
 GitHub release from the version's `CHANGELOG.md` section, listing the commits and
 the issues they closed (a manual run creates the tag on the tested commit). Deployment stays a manual `git checkout vX.Y.Z` on the server
 (docs/INSTALL.md); CI never connects to a server.
