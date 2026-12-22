@@ -350,8 +350,11 @@ Authentication failures and uncached visitor password guesses are rate-limited.
 Bcrypt work and the successful-password cache are bounded. Valid API keys are
 not locked out by another caller's failed-key guesses.
 
-Private rotated JSON access logs retain unsampled origin requests and redact
-Authorization/Cookie. Operation audits (including automatic `expire` deletions) include identifiers/status, never request
+Private rotated JSON access logs retain unsampled origin requests. Caddy writes
+two logs that can carry request headers: that access log and its runtime log on
+stderr (`docker compose logs caddy`), which reports errors such as a cut proxied
+response. Both redact Authorization/Cookie (Caddy's default), and a filter in
+each replaces `X-Auth-Token`, so neither key header reaches a log. Operation audits (including automatic `expire` deletions) include identifiers/status, never request
 bodies, raw MCP arguments, archive contents, passwords or agent credentials.
 Logs, backups and credentials are never web roots.
 

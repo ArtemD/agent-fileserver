@@ -173,6 +173,27 @@ if not upload_block or not re.search(r"request_body\s*\{\s*max_size\s+\S+", uplo
     fail("the /_upload handle must cap the request body with request_body max_size")
 if "request>headers>X-Auth-Token replace REDACTED" not in caddy:
     fail("Caddy access log must redact X-Auth-Token")
+# The runtime log (stderr) also records request headers, so each mode's global
+# options must filter it too.
+for mode in ("proxy", "direct"):
+    options = re.search(r"^\{\n(.*?)^\}", read("deploy/caddy/Caddyfile." + mode), re.M | re.S)
+    if not options or not re.search(r"^\tlog default \{\n\t\tformat filter \{\n"
+                                    r"\t\t\trequest>headers>X-Auth-Token replace REDACTED\n", options[1], re.M):
+        fail(f"Caddyfile.{mode} must redact X-Auth-Token in the global log default block")
+# Caddy does not reload a mounted Caddyfile, so upgrades recreate containers.
+force = "up -d --build --wait --force-recreate"
+direct = "docker compose -f compose.yaml -f compose.direct.yaml " + force
+for path, commands in {"docs/INSTALL.md": ("docker compose " + force, direct),
+                       "AGENTS.md": ("docker compose " + force, direct),
+                       "scripts/exe-dev-up.sh": ("docker compose " + force,),
+                       ".github/workflows/test.yml": ("docker compose " + force,)}.items():
+    text = read(path)
+    for command in commands:
+        if command not in text:
+            fail(f"{path} must give the upgrade command: {command}")
+upgrades = read("docs/INSTALL.md").split("## Upgrades", 1)[-1].split("\n**Upgrading to", 1)[0]
+if "docker compose " + force not in upgrades or direct not in upgrades:
+    fail("the upgrade procedure in docs/INSTALL.md must recreate containers in both modes")
 
 # 4. CI runs every automated check, with actions pinned to full commit SHAs.
 workflow = read(".github/workflows/test.yml")
