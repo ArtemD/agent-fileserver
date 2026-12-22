@@ -118,7 +118,11 @@
     },
     openLink: function (u) {
       if (!fserver.safeURL(u)) { return Promise.reject(new Error("refusing a URL outside " + BASE)); }
-      return request("ui/open-link", { url: u });
+      // A host refuses with an error reply or with an isError result.
+      return request("ui/open-link", { url: u }).then(function (r) {
+        if (r && r.isError) { throw new Error("the host did not open the link"); }
+        return r;
+      });
     },
     // message posts a user-visible chat message; context updates what the
     // model knows without a message. Both are best effort.

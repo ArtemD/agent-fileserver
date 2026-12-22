@@ -132,7 +132,10 @@ whether or not the sweeper has run. The sweeper only reclaims space. It runs
 inside the service at start and every 10 minutes, takes the publisher lock and
 re-checks the expiry before it deletes, so a `set_expiry` or update that raced
 it wins. Each deletion writes one `expire` audit line (token and status, no
-agent, no content). Manifests without `expires_at` never expire, so an upgrade
+agent, no content). A manifest it cannot read gets one such line per sweep,
+with the token and a fixed `unreadable manifest` text; the release is left in
+place and the sweep goes on. Listing and `migrate-policies` stay strict.
+Manifests without `expires_at` never expire, so an upgrade
 deletes nothing. Automatic deletion is as permanent as `delete_release`.
 
 Refusals tell the caller what to fix without leaking server state. An `entry`
@@ -180,7 +183,7 @@ management key can obtain one.
 | Confusion between credentials | Separate formats and routes: tickets are refused on `/mcp`, management keys on `/_upload` |
 | Browsers and CORS | `/_upload` answers CORS for any origin (see below): the ticket is the only credential and there are no cookies, so a page gains nothing `curl` with the same ticket would not. `/mcp` sends no CORS headers and keeps its strict `Origin` check |
 | Corrupt or hostile content | Same validation as MCP publishing: traversal, links, special files, secrets and resource limits are rejected; ZIP is limited to 65,534 entries and has no ZIP64 |
-| Duplicate publishes on retry | For 24 hours the same agent key and idempotency key identify one publish. An exact retry returns the active release; a changed payload conflicts (409). A different agent key has separate records. |
+| Duplicate publishes on retry | For 24 hours the same agent key and idempotency key identify one publish. An exact retry returns the active release; a changed payload conflicts (409). A different agent key has separate records. The pending record is written after the last cancellation check, just before activation; only a record certainly not on disk leaves the key retryable. Expired records are removed under the publisher slot. |
 
 The API container still has `network_mode: none`: it never fetches URLs, and the
 upload arrives through the Unix socket like MCP does.

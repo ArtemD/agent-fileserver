@@ -91,6 +91,20 @@ core is unreachable as a public route, origin/body/concurrency gates,
 duplicate/case-aliased arguments, whole-envelope structural allocation bombs and
 secret-free audits. Fuzz seed/parser tests run in the default suite.
 
+`replay_test.go` covers the idempotency record: staging and metadata failures,
+cancellation and a removed update target before it is written leave the key usable; each of
+the two record writes fails before and after its rename; records in the format
+of earlier versions still work; and a ticket upload removes expired records
+only under the publisher slot.
+
+`sweep_test.go` covers the expiry sweeper beside a damaged and a missing
+manifest: expired releases are deleted, each unreadable one is reported and
+kept, listing and `migrate-policies` still fail, and an unlistable `public/`
+fails the whole sweep.
+
+`hint_test.go` checks that the upload hints name every argument and that
+`publish_files` reports bad base64, cancellation and a staging failure apart.
+
 `confirm_test.go` covers human confirmation over 2026-07-28 elicitation:
 `delete_release`, `remove_password`, `publish_files` with `token` and
 `begin_upload` with `token` return `input_required` with a form naming the
@@ -301,10 +315,12 @@ it outside the repository as above (CI uses `$RUNNER_TEMP/pw`). Use another
 
 - `ui_release.test.mjs`: link, access, size and dates, copy and open (including
   the withheld link when a URL is not under the base URL), the Keep 30 days,
-  1 year and forever buttons calling `set_expiry`, and errors shown with their
-  `hint`.
+  1 year and forever buttons (only those that extend the expiry) calling
+  `set_expiry`, a refused *Open*, and errors shown with their `hint`.
 - `ui_releases.test.mjs`: totals, filter, sort by newest, largest and expiring,
-  open, copy, keep forever, delete only after a confirming second click, and the
+  open, copy, keep forever, delete only after a deliberate second press (mouse,
+  touch and keyboard; double click, double tap and held keys do not delete;
+  focus; a fake clock drives the 500 ms guard and 5 s timeout), and the
   phone-width card layout (375px frame: no sideways scroll, every cell and
   button inside the frame, the table back at 760px).
 - All three walk every state on a phone: `openPanel(file, { phone })` opens the
@@ -321,7 +337,8 @@ it outside the repository as above (CI uses `$RUNNER_TEMP/pw`). Use another
 - `ui_upload.test.mjs`: pick or drop a file, SHA-256, the `begin_upload` call
   with the tool's options, the `PUT` with progress, the shown release, the
   message to the agent, archives as sites versus *Publish as one file*, and
-  refused or failed uploads. At both phone widths, a changed release shows the
+  refused or failed uploads, the wording and button for an update, and a refused
+  *Open*. At both phone widths, a changed release shows the
   server's retry hint and *Try again* asks for a fresh ticket with the same
   file and settings.
 - The card and dashboard tests check that tool data is rendered as text (a

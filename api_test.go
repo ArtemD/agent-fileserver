@@ -321,7 +321,7 @@ func TestAPIIdempotencyPersistentScopedDeletedAndAmbiguous(t *testing.T) {
 	h.Write([]byte{0})
 	h.Write(artifact)
 	rp := filepath.Join(a.state, hex.EncodeToString(kh[:])+".json")
-	if e = a.writeReplay(rp, apiReplay{Created: time.Now(), Digest: hex.EncodeToString(h.Sum(nil)), State: "pending"}); e != nil {
+	if _, e = a.writeReplay(rp, apiReplay{Created: time.Now(), Digest: hex.EncodeToString(h.Sum(nil)), State: "pending"}); e != nil {
 		t.Fatal(e)
 	}
 	w = f.do("POST", "/_api/v1/releases", b, ct, pendingKey)
@@ -524,7 +524,7 @@ func TestAPICleanupOnlyOwnedStaleFilesAndReplayExpiry(t *testing.T) {
 	recent := put(t, f.a.incoming, "api-upload-recent", nil)
 	name := strings.Repeat("a", 64) + ".json"
 	rp := filepath.Join(f.a.state, name)
-	if e := f.a.writeReplay(rp, apiReplay{Created: old, Digest: "x", State: "pending"}); e != nil {
+	if _, e := f.a.writeReplay(rp, apiReplay{Created: old, Digest: "x", State: "pending"}); e != nil {
 		t.Fatal(e)
 	}
 	if e := f.a.cleanup(time.Now()); e != nil {
@@ -653,7 +653,7 @@ func TestAPIStrictJSONAndMultipartOrdering(t *testing.T) {
 func TestAPIExpiredIdempotencyRecordsArePruned(t *testing.T) {
 	f := testAPI(t)
 	rp := filepath.Join(f.a.state, strings.Repeat("d", 64)+".json")
-	if e := f.a.writeReplay(rp, apiReplay{Created: time.Now().Add(-25 * time.Hour), Digest: "old", State: "pending"}); e != nil {
+	if _, e := f.a.writeReplay(rp, apiReplay{Created: time.Now().Add(-25 * time.Hour), Digest: "old", State: "pending"}); e != nil {
 		t.Fatal(e)
 	}
 	publishAPI(t, f, `{}`, tarFixture{"x", 0, "hi", nil})

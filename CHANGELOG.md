@@ -17,6 +17,22 @@ Each release on GitHub also lists every commit and the issues it closed.
   commit on `main` no longer replaces the pending checks of an older one.
   [#83](https://github.com/ArtemD/agent-fileserver/issues/83)
 
+### Fixed
+
+- A publish that fails before anything is published no longer blocks its
+  `idempotency_key`: retry with the same key and bytes
+  ([#84](https://github.com/ArtemD/agent-fileserver/issues/84)).
+- One damaged release manifest no longer stops the deletion of other expired
+  releases. The service log names the damaged release
+  ([#85](https://github.com/ArtemD/agent-fileserver/issues/85)).
+- Error hints for `begin_upload` list `token` and `expires_in_days`, and
+  `publish_files` tells bad base64, cancellation and a server failure apart
+  ([#87](https://github.com/ArtemD/agent-fileserver/issues/87)).
+- Panels: *Keep* offers only choices that make a link last longer, the upload
+  panel says what an update does to access, deleting needs a deliberate second
+  press, and a link the host refuses to open is reported
+  ([#86](https://github.com/ArtemD/agent-fileserver/issues/86)).
+
 ## [0.10.1] - 2026-12-22
 
 ### Added

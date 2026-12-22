@@ -75,6 +75,8 @@ type apiServer struct {
 	mcpSmallAdmission chan struct{}
 	tickets           map[[32]byte]uploadTicket
 	uploadSlot        chan struct{}
+	// persistReplay is writeReplay; tests replace it to fail one write.
+	persistReplay func(string, apiReplay) (bool, error)
 }
 type apiReplay struct {
 	Created      time.Time   `json:"created"`
@@ -124,6 +126,7 @@ func newAPIServer(s *store, tokens *tokenStore, cfg apiConfig) (*apiServer, erro
 		return nil, fmt.Errorf("invalid API limits")
 	}
 	a := &apiServer{s: s, tokens: tokens, cfg: cfg, incoming: filepath.Join(s.root, "incoming"), state: filepath.Join(s.root, "api-state"), job: make(chan struct{}, 1), rates: map[string]apiRate{}}
+	a.persistReplay = a.writeReplay
 	a.bcryptJobs = make(chan struct{}, 4)
 	a.tickets = make(map[[32]byte]uploadTicket)
 	a.uploadSlot = make(chan struct{}, 1)
@@ -152,40 +155,68 @@ func newAPIServer(s *store, tokens *tokenStore, cfg apiConfig) (*apiServer, erro
 	return a, nil
 }
 func (a *apiServer) cleanup(now time.Time) error {
-	for _, dir := range []string{a.incoming, a.state} {
-		es, err := os.ReadDir(dir)
+	return errors.Join(a.cleanupIncoming(now), a.cleanupReplays(now))
+}
+
+// cleanupIncoming removes abandoned spools and extractions. Publishes and
+// uploads remove their own files meanwhile, so a missing one is not an error.
+func (a *apiServer) cleanupIncoming(now time.Time) error {
+	es, err := os.ReadDir(a.incoming)
+	if err != nil {
+		return err
+	}
+	for _, e := range es {
+		name := e.Name()
+		if !strings.HasPrefix(name, "api-upload-") && !strings.HasPrefix(name, "api-extract-") {
+			continue
+		}
+		st, err := e.Info()
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
 		if err != nil {
 			return err
 		}
-		for _, e := range es {
-			name := e.Name()
-			owned := strings.HasPrefix(name, "api-upload-") || strings.HasPrefix(name, "api-extract-")
-			if dir == a.state {
-				owned = strings.HasPrefix(name, ".api-replay-")
+		if now.Sub(st.ModTime()) > 24*time.Hour {
+			p := filepath.Join(a.incoming, name)
+			if e.IsDir() {
+				removeStage(p)
+			} else if err = os.Remove(p); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return err
 			}
-			if owned {
-				st, err := e.Info()
-				if err != nil {
-					return err
-				}
-				if now.Sub(st.ModTime()) > 24*time.Hour {
-					p := filepath.Join(dir, name)
-					if e.IsDir() {
-						removeStage(p)
-					} else if err = os.Remove(p); err != nil {
-						return err
-					}
-				}
+		}
+	}
+	return nil
+}
+
+// cleanupReplays removes expired idempotency records. The caller holds the
+// publisher slot (or is starting up), so no record is replaced meanwhile.
+func (a *apiServer) cleanupReplays(now time.Time) error {
+	es, err := os.ReadDir(a.state)
+	if err != nil {
+		return err
+	}
+	for _, e := range es {
+		p := filepath.Join(a.state, e.Name())
+		var when time.Time
+		if strings.HasPrefix(e.Name(), ".api-replay-") {
+			st, err := e.Info()
+			if err != nil {
+				return err
+			}
+			when = st.ModTime()
+		} else if isReplayFilename(e.Name()) {
+			r, err := readReplay(p)
+			if err != nil {
 				continue
 			}
-			if dir == a.state && isReplayFilename(name) {
-				p := filepath.Join(dir, name)
-				r, err := readReplay(p)
-				if err == nil && now.Sub(r.Created) > 24*time.Hour {
-					if err = os.Remove(p); err != nil {
-						return err
-					}
-				}
+			when = r.Created
+		} else {
+			continue
+		}
+		if now.Sub(when) > 24*time.Hour {
+			if err = os.Remove(p); err != nil {
+				return err
 			}
 		}
 	}
@@ -226,10 +257,13 @@ func readReplay(p string) (apiReplay, error) {
 	}
 	return r, e
 }
-func (a *apiServer) writeReplay(p string, r apiReplay) error {
+
+// writeReplay replaces the record at p. written reports that the new record
+// may be on disk, which is so from the rename on, even if a later step fails.
+func (a *apiServer) writeReplay(p string, r apiReplay) (written bool, _ error) {
 	f, e := os.CreateTemp(a.state, ".api-replay-")
 	if e != nil {
-		return e
+		return false, e
 	}
 	defer os.Remove(f.Name())
 	e = json.NewEncoder(f).Encode(r)
@@ -238,17 +272,17 @@ func (a *apiServer) writeReplay(p string, r apiReplay) error {
 	}
 	e = errors.Join(e, f.Close())
 	if e != nil {
-		return e
+		return false, e
 	}
 	if e = os.Rename(f.Name(), p); e != nil {
-		return e
+		return false, e
 	}
 	d, e := os.Open(a.state)
 	if e != nil {
-		return e
+		return true, e
 	}
 	defer d.Close()
-	return d.Sync()
+	return true, d.Sync()
 }
 func (a *apiServer) rate(key string, limit int, window time.Duration, increment bool) bool {
 	a.mu.Lock()
@@ -1077,21 +1111,15 @@ func (a *apiServer) publishSpool(ctx context.Context, w http.ResponseWriter, id 
 		return
 	}
 	record := apiReplay{Created: time.Now().UTC(), Digest: digest, State: "pending", PasswordHash: policy.PasswordHash}
-	var intentWritten bool
+	// The intent is written only just before activation, so an earlier failure
+	// leaves the idempotency key usable.
+	var intentMayExist bool
 	var intentErr error
-	persistIntent := func() error {
-		intentErr = a.writeReplay(rp, record)
-		intentWritten = intentErr == nil
-		return intentErr
-	}
 	opts := releaseOptions{Label: meta.Label, SPA: meta.SPA, Policy: &policy, Replace: meta.Token, Owner: identity.Account,
-		Confirmation: confirmation}
-	if confirmation != nil {
-		opts.BeforeReplace = persistIntent
-	} else if persistIntent() != nil {
-		apiError(w, 500, id, "could not persist publish intent")
-		return
-	}
+		Confirmation: confirmation, BeforeActivate: func() error {
+			intentMayExist, intentErr = a.persistReplay(rp, record)
+			return intentErr
+		}}
 	// An update without a password keeps the current access policy; removing
 	// a password stays an explicit remove_password call.
 	if meta.Token != "" && meta.Password == "" {
@@ -1099,16 +1127,19 @@ func (a *apiServer) publishSpool(ctx context.Context, w http.ResponseWriter, id 
 	}
 	opts.ExpiresAt, opts.KeepExpiry, _ = a.expiresAt(meta.ExpiresInDays, meta.Token != "", time.Now())
 	m, _, e := a.s.publishRelease(ctx, source, opts)
-	if errors.Is(e, errConfirmationChanged) {
-		apiError(w, 409, id, "release changed since confirmation")
-		return
-	}
-	if intentErr != nil {
-		apiError(w, 500, id, "could not persist publish intent")
-		return
-	}
-	if e != nil && !intentWritten {
-		apiError(w, 500, id, "could not prepare confirmed publish")
+	if e != nil && !intentMayExist { // Certainly nothing was published or recorded.
+		switch {
+		case errors.Is(e, errConfirmationChanged):
+			apiError(w, 409, id, "release changed since confirmation")
+		case intentErr != nil:
+			apiError(w, 500, id, "could not persist publish intent")
+		case errors.Is(e, errNotActive):
+			apiError(w, 404, id, "release not found")
+		case errors.Is(e, context.Canceled) || errors.Is(e, context.DeadlineExceeded):
+			apiError(w, 408, id, "request cancelled or timed out")
+		default:
+			apiError(w, 500, id, "could not prepare confirmed publish")
+		}
 		return
 	}
 	if rw, ok := w.(*apiResponse); ok && validToken(m.Token) {
@@ -1131,7 +1162,7 @@ func (a *apiServer) publishSpool(ctx context.Context, w http.ResponseWriter, id 
 		return
 	}
 	record.Release.Notice = expiryNotice(m, time.Now())
-	if e = a.writeReplay(rp, record); e != nil {
+	if _, e = a.persistReplay(rp, record); e != nil {
 		if rw, ok := w.(*apiResponse); ok {
 			rw.ambiguous = true
 		}
@@ -1450,26 +1481,27 @@ func (a *apiServer) rememberViewer(key [32]byte) {
 const expirySweepInterval = 10 * time.Minute
 
 // sweepExpired deletes every release whose expires_at has passed and writes
-// one audit line per deletion, in the same shape as request audit lines.
+// one audit line per deletion, in the same shape as request audit lines. A
+// release with an unreadable manifest is reported and left in place.
 func (a *apiServer) sweepExpired(now time.Time) (int, error) {
-	ms, err := a.s.list()
+	expired, unreadable, err := a.s.expiredReleases(now)
 	if err != nil {
-		auditLine("expire", 500, "", "")
+		auditLine("expire", 500, "", "", "")
 		return 0, err
+	}
+	for _, token := range unreadable {
+		auditLine("expire", 500, "", token, "unreadable manifest")
 	}
 	deleted := 0
 	var errs []error
-	for _, m := range ms {
-		if !m.expired(now) {
-			continue
-		}
-		ok, e := a.s.deleteExpired(m.Token, now)
+	for _, token := range expired {
+		ok, e := a.s.deleteExpired(token, now)
 		switch {
 		case e != nil:
-			auditLine("expire", 500, "", m.Token)
+			auditLine("expire", 500, "", token, "")
 			errs = append(errs, e)
 		case ok:
-			auditLine("expire", 200, "", m.Token)
+			auditLine("expire", 200, "", token, "")
 			deleted++
 		}
 	}
@@ -1491,7 +1523,12 @@ func (a *apiServer) runExpirySweeper(ctx context.Context, interval time.Duration
 	}
 }
 
-func auditLine(operation string, status int, agent, release string) {
-	b, _ := json.Marshal(map[string]any{"ambiguous": false, "operation": operation, "status": status, "duration_ms": 0, "agent": agent, "release": release, "request_id": requestID()})
+// auditLine records work the service does on its own. problem is static text.
+func auditLine(operation string, status int, agent, release, problem string) {
+	line := map[string]any{"ambiguous": false, "operation": operation, "status": status, "duration_ms": 0, "agent": agent, "release": release, "request_id": requestID()}
+	if problem != "" {
+		line["error"] = problem
+	}
+	b, _ := json.Marshal(line)
 	_ = json.NewEncoder(os.Stderr).Encode(json.RawMessage(b))
 }

@@ -133,10 +133,17 @@
     return el("button", { type: "button", disabled: busy, onclick: function () { keep(days); } }, label);
   }
 
+  // wouldExtend says whether keeping for days would move the shown expiry later.
+  // The margin is the minute the date is shown to, so a release just set to
+  // that many days is not offered the same again. Never and invalid dates: no.
+  function wouldExtend(v, days) {
+    return Date.now() + days * 86400000 - Date.parse(v.expires_at || "") > 60000;
+  }
+
   function keepRow(v) {
     var row = el("div", { class: "row" },
-      keepButton("Keep 30 days", 30),
-      keepButton("Keep 1 year", 365),
+      wouldExtend(v, 30) ? keepButton("Keep 30 days", 30) : null,
+      wouldExtend(v, 365) ? keepButton("Keep 1 year", 365) : null,
       v.expires_at ? keepButton("Keep forever", 0) : null);
     if (note) {
       if (note.kind === "ok") {

@@ -67,6 +67,7 @@
   var f = window.fserver;
   var el = f.el;
   var CONFIRM_MS = 5000;
+  var ARM_MS = 500;          // the confirm button ignores input this long
   var $ = function (id) { return document.getElementById(id); };
 
   var entries = [];          // one entry per release: {r, tr, hay, ts, ...}
@@ -120,6 +121,7 @@
       return el("button", { type: "button", class: cls || null, disabled: e.busy, onclick: handler }, label);
     }
     var actions = el("div", { class: "actions" });
+    var hadFocus = !!e.del && document.activeElement === e.del;
     if (safe) {
       actions.appendChild(btn("Open", null, function () { onOpen(e); }));
       actions.appendChild(btn(e.copied ? "Copied" : "Copy", null, function () { onCopy(e); }));
@@ -127,7 +129,12 @@
       actions.appendChild(el("span", { class: "muted small" }, "link withheld"));
     }
     if (r.expires_at) { actions.appendChild(btn("Keep forever", null, function () { onKeep(e); })); }
-    actions.appendChild(btn(e.confirming ? "Confirm delete" : "Delete", e.confirming ? "danger confirm" : "danger", function () { onDelete(e); }));
+    e.del = btn(e.confirming ? "Confirm delete" : "Delete", e.confirming ? "danger confirm" : "danger", function () { onDelete(e); });
+    // A held Enter or Space repeats; only a fresh press may confirm.
+    e.del.addEventListener("keydown", function (ev) {
+      if (ev.repeat && (ev.key === "Enter" || ev.key === " ")) { ev.preventDefault(); }
+    });
+    actions.appendChild(e.del);
 
     var nameCell = el("td", { class: "c-name" },
       el("div", { class: "name" }, nameOf(r)),
@@ -146,6 +153,8 @@
       el("td", { class: "nowrap c-date" }, dateStr ? el("span", null, el("span", { class: "muted small" }, when + " "), dateStr) : ""),
       el("td", { class: "nowrap c-exp" }, expiryCell(r)),
       el("td", { class: "c-actions" }, actions));
+    // The row was rebuilt: keep the focus on its delete button.
+    if (hadFocus) { e.del.focus(); }
   }
 
   function makeEntry(r) {
@@ -245,10 +254,14 @@
   function onDelete(e) {
     if (!e.confirming) {
       e.confirming = true;
+      e.confirmAt = performance.now();
       e.timer = setTimeout(function () { e.timer = 0; e.confirming = false; fill(e); }, CONFIRM_MS);
       fill(e);
+      e.del.focus();
       return;
     }
+    // The second click of a double click or tap is not a decision.
+    if (performance.now() - e.confirmAt < ARM_MS) { return; }
     clearTimeout(e.timer);
     e.timer = 0;
     e.confirming = false;

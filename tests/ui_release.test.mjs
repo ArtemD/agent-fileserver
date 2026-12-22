@@ -120,12 +120,58 @@ await run("ui_release", {
     assert.ok(!(await text(p)).includes("Public"));
   }),
 
-  "never expires hides Keep forever": () => withPanel({}, async (p) => {
-    await p.toolResult(textResult(view({ expires_at: null })));
-    await waitText(p, "Never expires");
-    assert.equal(await btn(p, "Keep forever").count(), 0);
-    assert.equal(await btn(p, "Keep 30 days").count(), 1);
-  }),
+  "Keep buttons are offered only when they extend the shown expiry": async () => {
+    const at = (ms) => new Date(Date.now() + ms).toISOString();
+    const all = ["Keep 30 days", "Keep 1 year", "Keep forever"];
+    const cases = [
+      ["never expires", null, []],
+      ["invalid date", "not-a-date", ["Keep forever"]],
+      ["expired", at(-2 * DAY), all],
+      ["20 days left", at(20 * DAY), all],
+      ["just set to 30 days", at(30 * DAY), ["Keep 1 year", "Keep forever"]],
+      ["45 days left", at(45 * DAY), ["Keep 1 year", "Keep forever"]],
+      ["just set to 1 year", at(365 * DAY), ["Keep forever"]],
+      ["10 years left", at(3650 * DAY), ["Keep forever"]],
+    ];
+    for (const phone of PHONES) {
+      await withPanel({ phone }, async (p) => {
+        for (const [title, expires_at, want] of cases) {
+          await p.toolResult(textResult(view({ label: title, expires_at })));
+          await waitText(p, title);
+          const got = await p.frame.getByRole("button", { name: /^Keep/ }).allTextContents();
+          assert.deepEqual(got, want, title);
+          await expectPhoneFit(p, title);
+        }
+      });
+    }
+  },
+
+  "Saved stays visible and announced when no Keep button is left": async () => {
+    for (const phone of PHONES) {
+      await withPanel({ phone, onCall: () => textResult(view({ expires_at: null })) }, async (p) => {
+        await p.toolResult(textResult(view()));
+        await btn(p, "Keep forever").tap();
+        const saved = p.frame.getByRole("status").filter({ hasText: "Saved" });
+        await saved.waitFor();
+        assert.equal(await saved.isVisible(), true);
+        assert.equal(await p.frame.getByRole("button", { name: /^Keep/ }).count(), 0);
+        await expectPhoneFit(p, "saved with no Keep button left");
+      });
+    }
+  },
+
+  "a refused Open is shown, for a rejected request and an isError result": async () => {
+    for (const openLink of ["reject", "isError"]) {
+      for (const phone of PHONES) {
+        await withPanel({ phone, openLink }, async (p) => {
+          await p.toolResult(textResult(view()));
+          await btn(p, "Open").tap();
+          await waitText(p, "The host did not open the link.");
+          await expectPhoneFit(p, "refused Open, " + openLink);
+        });
+      }
+    }
+  },
 
   "expiring soon shows a warn badge": () => withPanel({}, async (p) => {
     await p.toolResult(textResult(view({ expires_at: new Date(Date.now() + 2 * DAY).toISOString() })));

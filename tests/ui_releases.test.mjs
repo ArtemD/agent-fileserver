@@ -40,6 +40,30 @@ const sample = () => [
   view(5, { label: "Echo", bytes: 700, created_at: iso(-7), expires_at: iso(-1) }),
 ];
 
+// The confirm button ignores input for its first 500 ms.
+const armed = (panel) => panel.page.waitForTimeout(600);
+
+// deleteRow opens the panel with a paused fake clock, so the 500 ms guard and
+// the 5 s timeout move only when the test says so.
+async function deleteRow({ phone = 0, width = 0 } = {}) {
+  const panel = await openPanel("releases.html", { phone, clock: true, onCall: () => textResult({ ok: true }) });
+  opened.push(panel);
+  if (width) { await panel.resize(width); }
+  await panel.toolResult(listResult(sample()));
+  await panel.frame.waitForSelector("#rows tr");
+  await panel.page.clock.pauseAt(Date.now() + 60000);
+  const row = rowFor(panel, tok(1));
+  const del = row.getByRole("button", { name: "Delete", exact: true });
+  const confirm = row.getByRole("button", { name: "Confirm delete" });
+  const focused = (locator) => locator.evaluate((n) => n === document.activeElement);
+  const run = (ms) => panel.page.clock.runFor(ms);
+  return { panel, row, del, confirm, focused, run };
+}
+const deleted = async (t) => {
+  await t.row.waitFor({ state: "detached" });
+  assert.deepEqual(t.panel.calls, [{ name: "delete_release", args: { token: tok(1) } }]);
+};
+
 async function finish(panel) {
   assert.deepEqual(panel.errors, []);
   await panel.close();
@@ -63,6 +87,7 @@ await run("ui_releases", {
       await row.getByRole("button", { name: "Delete" }).tap();
       await row.getByRole("button", { name: "Confirm delete" }).waitFor();
       await expectPhoneFit(panel, "delete confirmation");
+      await armed(panel);
       await row.getByRole("button", { name: "Confirm delete" }).tap();
       await row.locator(".rowerr").waitFor();
       await expectPhoneFit(panel, "row error");
@@ -226,6 +251,7 @@ await run("ui_releases", {
     await row.getByRole("button", { name: "Delete" }).click();
     assert.equal(panel.calls.length, 0);
     assert.equal(await row.getByRole("button", { name: "Confirm delete" }).count(), 1);
+    await armed(panel);
     await row.getByRole("button", { name: "Confirm delete" }).click();
     await panel.frame.waitForSelector(`tr[data-token="${tok(3)}"]`, { state: "detached" });
     assert.deepEqual(panel.calls, [{ name: "delete_release", args: { token: tok(3) } }]);
@@ -240,18 +266,102 @@ await run("ui_releases", {
     await finish(panel);
   },
 
-  "delete confirm reverts after 5 seconds without a call": async () => {
-    const panel = await open(listResult(sample()), () => textResult({ ok: true }));
-    const row = rowFor(panel, tok(1));
-    await row.getByRole("button", { name: "Delete" }).click();
-    assert.equal(await row.getByRole("button", { name: "Confirm delete" }).count(), 1);
-    await panel.page.waitForTimeout(4000);
-    assert.equal(await row.getByRole("button", { name: "Confirm delete" }).count(), 1);
-    await panel.page.waitForTimeout(1500);
-    assert.equal(await row.getByRole("button", { name: "Confirm delete" }).count(), 0);
-    assert.equal(await row.getByRole("button", { name: "Delete" }).count(), 1);
-    assert.equal(panel.calls.length, 0);
-    await finish(panel);
+  "delete confirm reverts after 5 seconds without a call and returns focus": async () => {
+    for (const width of PHONES) {
+      const t = await deleteRow({ width });
+      await t.del.click();
+      assert.equal(await t.focused(t.confirm), true, "focus moved to Confirm delete");
+      await t.run(4900);
+      assert.equal(await t.confirm.count(), 1);
+      await t.run(200);
+      assert.equal(await t.confirm.count(), 0);
+      assert.equal(await t.focused(t.del), true, "focus returns to Delete");
+      // Focus that has moved elsewhere is left alone.
+      await t.del.click();
+      await t.panel.frame.locator("#filter").focus();
+      await t.run(5100);
+      assert.equal(await t.confirm.count(), 0);
+      assert.equal(await t.focused(t.panel.frame.locator("#filter")), true);
+      assert.equal(t.panel.calls.length, 0);
+      await finish(t.panel);
+    }
+  },
+
+  "a double click or double tap does not delete; a second press after 500 ms does": async () => {
+    for (const width of PHONES) {
+      for (const touch of [false, true]) {
+        const t = await deleteRow(touch ? { phone: width } : { width });
+        const press = (locator) => (touch ? locator.tap() : locator.click());
+        if (touch) {
+          await t.del.tap();
+          await t.confirm.tap();
+        } else {
+          await t.del.dblclick();
+        }
+        await t.run(450);
+        await press(t.confirm);
+        assert.equal(t.panel.calls.length, 0, "input within 500 ms is ignored");
+        assert.equal(await t.confirm.count(), 1, "still asking");
+        await t.run(100);
+        await press(t.confirm);
+        await deleted(t);
+        await finish(t.panel);
+      }
+    }
+  },
+
+  "keyboard: a repeated key within 500 ms is ignored, a later press deletes": async () => {
+    for (const width of PHONES) {
+      for (const key of ["Enter", "Space"]) {
+        const t = await deleteRow({ width });
+        await t.del.focus();
+        await t.panel.page.keyboard.press(key);
+        assert.equal(await t.focused(t.confirm), true, "focus moved to Confirm delete");
+        await t.panel.page.keyboard.press(key);
+        assert.equal(t.panel.calls.length, 0, "input within 500 ms is ignored");
+        await t.run(600);
+        await t.panel.page.keyboard.press(key);
+        await deleted(t);
+        await finish(t.panel);
+      }
+    }
+  },
+
+  "keyboard: a held Enter or Space never confirms": async () => {
+    for (const width of PHONES) {
+      for (const key of ["Enter", "Space"]) {
+        const t = await deleteRow({ width });
+        const down = () => t.panel.page.keyboard.down(key); // a second down is a key repeat
+        await t.del.focus();
+        await down();
+        await down();
+        await t.run(600);
+        await down();
+        await down();
+        await t.panel.page.keyboard.up(key);
+        assert.equal(t.panel.calls.length, 0, "held " + key);
+        assert.equal(await t.confirm.count(), 1, "still asking");
+        await t.run(600);
+        await t.panel.page.keyboard.press(key);
+        await deleted(t);
+        await finish(t.panel);
+      }
+    }
+  },
+
+  "a refused Open is shown, for a rejected request and an isError result": async () => {
+    for (const openLink of ["reject", "isError"]) {
+      for (const phone of PHONES) {
+        const panel = await openPanel("releases.html", { phone, openLink });
+        opened.push(panel);
+        await panel.toolResult(listResult(sample()));
+        const row = rowFor(panel, tok(1));
+        await row.getByRole("button", { name: "Open" }).tap();
+        await row.getByText("Could not open the link").waitFor();
+        await expectPhoneFit(panel, "refused Open, " + openLink);
+        await finish(panel);
+      }
+    }
   },
 
   "keep forever sends set_expiry 0 and updates the row": async () => {
@@ -275,6 +385,7 @@ await run("ui_releases", {
     const panel = await open(listResult(sample()), () => textResult({ error: "release not found", hint: "It may already be deleted. Do not retry." }, true));
     const row = rowFor(panel, tok(2));
     await row.getByRole("button", { name: "Delete" }).click();
+    await armed(panel);
     await row.getByRole("button", { name: "Confirm delete" }).click();
     await row.getByText("release not found").waitFor();
     assert.match(await row.textContent(), /It may already be deleted/);
@@ -289,6 +400,7 @@ await run("ui_releases", {
     const panel = await open(listResult(sample()), async () => { await gate; return textResult({ ok: true }); });
     const row = rowFor(panel, tok(2));
     await row.getByRole("button", { name: "Delete" }).click();
+    await armed(panel);
     await row.getByRole("button", { name: "Confirm delete" }).click();
     await panel.page.waitForTimeout(100);
     const states = await row.locator("button").evaluateAll((bs) => bs.map((b) => b.disabled));

@@ -75,7 +75,8 @@ const (
 	hintCheckReleases    = "Call list_releases to see whether the release exists. If it does, use it; " +
 		"if not, publish again with a NEW idempotency_key."
 	hintPassword = "Choose a password of 8 to 72 UTF-8 bytes with no control characters (no tabs or newlines), " +
-		"or leave password out to publish publicly. reset_password generates one for an existing release."
+		"or leave password out: a new release is then public and an update keeps its current access. " +
+		"reset_password generates one for an existing release."
 	hintLabel = "label is optional: up to 200 characters of UTF-8 text without control characters (no newlines or tabs)."
 	hintKey   = "Pass idempotency_key: 16 to 128 characters from A-Z, a-z, 0-9, '-' and '_' (a random UUID works). " +
 		"Use a new key for each new publish; reuse a key only to retry the same bytes."
@@ -120,8 +121,8 @@ var errorHints = map[string]string{
 		"retrying is safe. Call release_info to check the release, and quote request_id if it keeps failing.",
 	"release changed since confirmation": "The content or release settings changed before the approved action ran. " +
 		"Check release_info and ask the user to confirm the current release. For a ticket upload, call begin_upload again with the same arguments.",
-	"could not prepare confirmed publish": "The server stopped before publishing the approved update. " +
-		"Retry with the same idempotency key and content, and quote request_id if it keeps failing.",
+	"could not prepare confirmed publish": "The server could not prepare the release. Nothing was published, so retrying with the same " +
+		"idempotency_key and bytes is safe (for a ticket upload, call begin_upload again first). Quote request_id if it keeps failing.",
 	"release not found": "No active release of your account has this token (it may have been deleted or have expired). Call list_releases for current tokens; " +
 		"a deleted release cannot be restored, so publish it again, without token, if you still need it. Nothing was changed.",
 	"invalid release token": "token must be the 22-character token of an existing release, as list_releases shows it. " +
@@ -155,9 +156,9 @@ var errorHints = map[string]string{
 		"or a publish result; set_password also takes password. Unknown or misspelled fields are rejected.",
 	"this tool takes no arguments": "Call this tool with an empty arguments object: {}.",
 	"invalid begin_upload arguments": "Check names and types against the schema: size (integer bytes), sha256 (64 lowercase hex), idempotency_key, " +
-		"and optional filename, label, password, spa. Unknown or misspelled fields are rejected.",
-	"invalid upload request": "begin_upload takes size, sha256 and idempotency_key, plus optional filename, label, password and spa. " +
-		"Check names and JSON types; unknown fields are rejected.",
+		"and optional filename, label, password, spa, token, expires_in_days. Unknown or misspelled fields are rejected.",
+	"invalid upload request": "begin_upload takes size, sha256 and idempotency_key, plus optional filename, label, password, spa, " +
+		"token and expires_in_days. Check names and JSON types; unknown fields are rejected.",
 	"invalid publish arguments; supply a URL-safe idempotency_key of 16..128 characters": hintKey + " " + hintLabel +
 		" Unknown or misspelled fields are rejected.",
 	"invalid metadata or viewer password":                            "label must be at most 200 characters and password at most 72 bytes. " + hintPassword,
