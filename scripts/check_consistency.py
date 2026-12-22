@@ -186,7 +186,7 @@ for mode in ("proxy", "direct"):
 caddyfiles = {
     "deploy/caddy/Caddyfile.direct": "4abebf6791d0b6ead2231f145ea0a0758d232d4e284f653771b2a0a48f5efa62",
     "deploy/caddy/Caddyfile.proxy": "d657e4395c957de20996247f4cb3adfaccf048259eee79802584eeb2a3fb8bef",
-    "deploy/caddy/routes.caddy": "d9596d580de890a3930b187afbaf778e144190f5be0a794523dd31c39ecb8d52",
+    "deploy/caddy/routes.caddy": "f908e923c93b3f4fa4b2d57949fb6ca17af62cdfe30eac13108282e6930ca53a",
 }
 if {p for p in tracked() if p.startswith("deploy/caddy/")} != set(caddyfiles):
     fail("deploy/caddy must hold exactly: " + ", ".join(caddyfiles))

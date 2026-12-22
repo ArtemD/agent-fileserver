@@ -306,7 +306,7 @@ can contain at most 65,534 entries.
   unknown or expired link, gets a short plain page, not an API error.
 - Static output only — build/export elsewhere. No backend, SSR or uploaded commands.
   Files are served by path; query strings (`?utm_source=…`, page state) are ignored.
-- Traversal, links, unsafe names, secrets (`.env`, `.pem`, `.key`, …), scripts
+- Traversal, links, unsafe names, secrets (`*.env`, `.pem`, `.key`, …), scripts
   and corrupt archives are rejected. This is not content-based secret scanning.
 - All releases on one hostname share a browser origin: only publish JavaScript
   you trust, and never reuse company production login cookies here.

@@ -137,6 +137,11 @@ layout: a flat site, or one wrapper directory that is unwrapped once (a lone
 file becomes a single-file release). One leading `./` is accepted, so
 `tar -C dist -czf site.tar.gz .` works. xz, zstd, bzip2, 7z, rar, lzip and lz4
 are recognised and refused as `unsupported archive format`, naming the format.
+A tar made by `git archive` works: its global header, which holds only a
+comment, is ignored. A global header with any other record is refused as
+`unsafe archive entry`. Dotfiles such as `.gitignore` are still refused, so mark
+them `export-ignore` or leave them out. Names ending in `.env`, in any letter
+case, are refused for files and directories by every publish route.
 
 Pick compression by content. Text-heavy sites (HTML, CSS, JS, SVG, JSON):
 tar.gz or ZIP. Already-compressed files (video, images, audio, PDF, fonts):

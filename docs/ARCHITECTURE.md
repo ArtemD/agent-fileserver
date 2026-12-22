@@ -84,6 +84,11 @@ containers (xz, zstd, bzip2, 7z, rar, lzip, lz4) are named from their first
 bytes after tar parsing has already failed, and refused; no extra decoder or
 dependency is exposed to untrusted input.
 
+A global tar header is ignored only when its sole record is `comment`, as `git
+archive` writes; it still counts towards the entry limit. Names ending in `.env`,
+in any letter case, are refused at publication, and Caddy answers 404 for such
+paths in releases stored earlier.
+
 ## Updates and expiry
 
 A publish with `token` replaces the content of an existing release. The new

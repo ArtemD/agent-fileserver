@@ -221,7 +221,7 @@ func validateName(name string, isDir bool) error {
 		switch strings.ToLower(filepath.Ext(name)) {
 		case ".map":
 			reason = "source maps are forbidden"
-		case ".pem", ".key", ".p12", ".pfx", ".kdbx", ".keystore":
+		case ".env", ".pem", ".key", ".p12", ".pfx", ".kdbx", ".keystore":
 			reason = "key and secret containers are forbidden"
 		case ".php", ".php3", ".php4", ".php5", ".php7", ".php8", ".phtml", ".pht", ".phar", ".cgi", ".fcgi", ".pl", ".pm", ".py", ".pyc", ".pyo", ".rb", ".sh", ".bash", ".zsh", ".ps1":
 			reason = "server-side source/scripts are forbidden to prevent accidental source disclosure"

@@ -3,10 +3,14 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -893,5 +897,126 @@ func TestPrivateJSONRejectsInvalidUTF8AndNullScalars(t *testing.T) {
 		if err := strictJSON([]byte(body), &reg); err == nil {
 			t.Fatal("invalid JSON accepted")
 		}
+	}
+}
+
+func TestNamesEndingInEnvAreRefused(t *testing.T) {
+	for _, name := range []string{"production.env", "PRODUCTION.ENV", "local.Env", "a.b.eNv", "x .env"} {
+		for _, isDir := range []bool{false, true} {
+			var refused *sourceRefusal
+			if err := validateName(name, isDir); !errors.As(err, &refused) || refused.entry != name {
+				t.Errorf("validateName(%q, %v) = %v", name, isDir, err)
+			}
+		}
+		if validUploadFilename(name) {
+			t.Errorf("upload filename %q accepted", name)
+		}
+	}
+	for _, name := range []string{"environment.js", "my.env.js", "env", "ENV", "venv", "dotenv", "x.envrc", "x.env.example", "x.env.gz", "x_env"} {
+		if err := validateName(name, false); err != nil {
+			t.Errorf("validateName(%q) = %v", name, err)
+		}
+	}
+	// Today's dotfile rule already refuses these.
+	for _, name := range []string{".env", ".env.example", ".envrc"} {
+		if validateName(name, false) == nil {
+			t.Errorf("%q accepted", name)
+		}
+	}
+}
+
+func TestEveryPublishRouteRefusesEnvNames(t *testing.T) {
+	f := testAPI(t)
+	first := mcpPublishFile(t, f, map[string]any{"idempotency_key": requestID(),
+		"files": []map[string]any{{"path": "index.html", "text": "x"}, {"path": "my.env.js", "text": "y"}, {"path": "env", "text": "z"}}})
+	encode := base64.StdEncoding.EncodeToString
+	for _, name := range []string{"production.env", "conf/Prod.ENV", "conf.env/a.txt"} {
+		files := []map[string]any{{"path": "index.html", "text": "x"}, {"path": name, "text": "secret"}}
+		mcpTool(t, f, "publish_files", map[string]any{"idempotency_key": requestID(), "files": files}, true)
+		mcpTool(t, f, "publish_files", map[string]any{"idempotency_key": requestID(), "files": files, "token": first.Token}, true)
+		for _, b := range [][]byte{
+			fixtureTar(t, tarFixture{"index.html", 0, "x", nil}, tarFixture{name, 0, "secret", nil}),
+			fixtureZIP(t, zipFile("index.html", "x"), zipFile(name, "secret")),
+		} {
+			mcpTool(t, f, "publish_archive", map[string]any{"idempotency_key": requestID(), "archive_base64": encode(b)}, true)
+		}
+	}
+	// A lone file or wrapper directory becomes the release's own name.
+	mcpTool(t, f, "publish_files", map[string]any{"idempotency_key": requestID(),
+		"files": []map[string]any{{"path": "production.env", "text": "secret"}}}, true)
+	mcpTool(t, f, "publish_archive", map[string]any{"idempotency_key": requestID(),
+		"archive_base64": encode(fixtureTar(t, tarFixture{"site.env/index.html", 0, "x", nil}))}, true)
+	beginFails(t, f, map[string]any{"idempotency_key": requestID(), "size": 1, "sha256": sumHex([]byte("x")), "filename": "production.env"})
+}
+
+// Releases published before the name rule keep their files; Caddy must not
+// serve them, and must still serve ordinary ones.
+func TestCaddyHidesExistingEnvNames(t *testing.T) {
+	binary := os.Getenv("FSERVER_TEST_CADDY_BIN")
+	if binary == "" {
+		t.Skip("set FSERVER_TEST_CADDY_BIN to the pinned Caddy binary")
+	}
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Fserver-Content-Root", "content")
+	}))
+	t.Cleanup(upstream.Close)
+	token := strings.Repeat("a", 22)
+	served := []string{"index.html", "environment.js", "my.env.js", "env", "venv/a.txt", "a.environment/a.txt", "x.env.txt"}
+	stored := []string{"production.env", "UPPER.ENV", "sub/Mixed.eNv", "dir.env/index.html", "dir.env/a.txt", ".fserver-spa"}
+	hidden := []string{"production.env", "production.env?a=1", "UPPER.ENV", "sub/Mixed.eNv", "production%2Eenv",
+		"production.%65nv", "production%2E%45%4E%56", "sub%2FMixed.eNv", "dir.env", "dir.env/", "dir.env/a.txt",
+		"DIR.ENV/a.txt", "dir%2eENV%2fa.txt", "dir.env/index.html", "production.env/", "sub//Mixed.eNv",
+		"x/../production.env", "client/route.env"}
+	for _, mode := range []string{"proxy", "direct"} {
+		t.Run(mode, func(t *testing.T) {
+			addr, access, _ := startCaddy(t, binary, mode, upstream.URL)
+			release := filepath.Join(filepath.Dir(access), "content", token)
+			for _, name := range append(append([]string{}, served...), stored...) {
+				p := filepath.Join(release, name)
+				if err := os.MkdirAll(filepath.Dir(p), 0700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(p, []byte("body of "+name), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			client := &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{DisableKeepAlives: true}}
+			get := func(method, name string) (int, string) {
+				t.Helper()
+				req, err := http.NewRequest(method, "http://"+addr+"/"+token+"/"+name, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				res, err := client.Do(req)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer res.Body.Close()
+				body, err := io.ReadAll(res.Body)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return res.StatusCode, string(body)
+			}
+			for _, name := range served {
+				request := name
+				if name == "index.html" {
+					request = "" // the canonical URL of an index file
+				}
+				if status, body := get("GET", request); status != 200 || body != "body of "+name {
+					t.Errorf("%s: status %d, not served", name, status)
+				}
+			}
+			if status, body := get("GET", "client/route"); status != 200 || body != "body of index.html" {
+				t.Errorf("SPA fallback: status %d", status)
+			}
+			for _, name := range hidden {
+				for _, method := range []string{"GET", "HEAD"} {
+					if status, body := get(method, name); status != 404 || strings.Contains(body, "body of") {
+						t.Errorf("%s %s: status %d, want 404", method, name, status)
+					}
+				}
+			}
+		})
 	}
 }

@@ -224,6 +224,12 @@ func extractTar(ctx context.Context, wire *bufio.Reader, dst string, cfg apiConf
 		if count > cfg.MaxEntries {
 			return "", errArchiveLimit
 		}
+		// "git archive" starts with a global header that holds only the commit
+		// ID as a comment. archive/tar applies no global record to later
+		// entries; any other record set is still refused below.
+		if _, comment := h.PAXRecords["comment"]; comment && len(h.PAXRecords) == 1 && h.Typeflag == tar.TypeXGlobalHeader {
+			continue
+		}
 		raw := h.Name
 		if h.Typeflag != tar.TypeDir && h.Typeflag != tar.TypeReg && h.Typeflag != tar.TypeRegA {
 			return "", unsafeEntry(raw, tarTypeReason(h.Typeflag))

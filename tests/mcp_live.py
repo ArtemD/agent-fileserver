@@ -337,15 +337,17 @@ class MCPLive(unittest.TestCase):
 
     # publish_limit is 30 publishes per key per hour and the whole suite
     # publishes more, so the lifecycle tests (24 and up) use their own key.
-    # Both keys are in the suite's account, so cleanup works with either.
+    # The tests from 90 up come after it is used up and share a third key.
+    # All keys are in the suite's account, so cleanup works with any of them.
     def setUp(self):
         number = self._testMethodName.split("_")[1]
         if number.isdigit() and int(number) >= 24:
             cls = type(self)
-            if not getattr(cls, "lifecycle_key", None):
-                cls.lifecycle_key = cls.create_key(cls.tag + "-lifecycle")
+            role = "names" if int(number) >= 90 else "lifecycle"
+            if not getattr(cls, role + "_key", None):
+                setattr(cls, role + "_key", cls.create_key(cls.tag + "-" + role))
             main = cls.key
-            cls.key = cls.lifecycle_key
+            cls.key = getattr(cls, role + "_key")
             self.addCleanup(setattr, cls, "key", main)
 
     def test_01_initialize_and_initialized(self):
@@ -1687,6 +1689,58 @@ class MCPLive(unittest.TestCase):
         text = json.dumps(result)
         check(result.get("isError") is True and "1 MiB" in text and "/_api/" not in text,
               "large download was not refused inline-only")
+
+    @staticmethod
+    def global_header_tar(records):
+        """A tar.gz with a global PAX header; "git archive" writes one holding a comment."""
+        buffer = io.BytesIO()
+        with tarfile.open(fileobj=buffer, mode="w:gz", format=tarfile.PAX_FORMAT,
+                          pax_headers=records) as archive:
+            info = tarfile.TarInfo("index.html")
+            info.size, info.mode = len(HTML), 0o644
+            archive.addfile(info, io.BytesIO(HTML))
+        return buffer.getvalue()
+
+    def test_90_git_archive_comment_header(self):
+        comment = {"comment": "0123456789abcdef0123456789abcdef01234567"}
+        label = self.tag + "-git-archive"
+        self.release_labels.add(label)
+        view = self.publish("publish_archive", args={
+            "label": label, "idempotency_key": secrets.token_urlsafe(24),
+            "archive_base64": base64.b64encode(self.global_header_tar(comment)).decode()})
+        check(view.get("files") == 1, "tar with a comment header entry count mismatch")
+        self.public_bytes(view["token"], "index.html", HTML)
+        error = self.tool_error("publish_archive", {
+            "label": self.tag + "-global", "idempotency_key": secrets.token_urlsafe(24),
+            "archive_base64": base64.b64encode(
+                self.global_header_tar({**comment, "uname": "someone"})).decode()})
+        check(error["error"] == "unsafe archive entry", "other global header was not refused")
+
+    def test_91_names_ending_in_env(self):
+        # Serving of files stored before this rule is covered by a real-Caddy Go test.
+        for name in ("production.env", "conf.ENV/settings.txt"):
+            args = self.site_args()
+            args["files"].append({"path": name, "text": "synthetic"})
+            error = self.tool_error("publish_files", args)
+            check(error["error"] == "publisher refused artifact", "env name was not refused")
+        zipped = io.BytesIO()
+        with zipfile.ZipFile(zipped, "w") as archive:
+            archive.writestr("index.html", HTML)
+            archive.writestr("app.Env", "synthetic")
+        error = self.tool_error("publish_archive", {
+            "label": self.tag + "-env-zip", "idempotency_key": secrets.token_urlsafe(24),
+            "archive_base64": base64.b64encode(zipped.getvalue()).decode()})
+        check(error["error"] == "publisher refused artifact", "env name in a ZIP was not refused")
+        self.tool_error("begin_upload", {
+            "size": 1, "sha256": "0" * 64, "label": self.tag + "-env-upload",
+            "idempotency_key": secrets.token_urlsafe(24), "filename": "production.env"})
+        args = self.site_args()
+        args["files"] += [{"path": name, "text": name}
+                          for name in ("environment.js", "my.env.js", "env")]
+        view = self.publish(args=args)
+        for name in ("environment.js", "my.env.js", "env"):
+            self.public_bytes(view["token"], name, name.encode())
+
 
 if __name__ == "__main__":
     program = unittest.main(testRunner=SafeRunner(verbosity=2), exit=False)

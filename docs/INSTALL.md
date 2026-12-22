@@ -280,7 +280,24 @@ publishing clients what changes.
   published without a password or twice. To check: `publish_files` with
   `"password": ""` answers `password is empty; omit it instead`.
 
-To roll back, check out the previous tag and rebuild as usual.
+- **Names ending in `.env`.** Files and directories such as `production.env`, in
+  any letter case, can no longer be published, and existing ones answer 404.
+  They stay on disk and in `download_release`. Before upgrading, list them; this
+  prints only paths:
+
+  ```sh
+  DATA=./data   # your FSERVER_DATA_DIR
+  sudo find "$DATA/public" -iname '*.env'
+  ```
+
+  The directory after `public/` is the release token, part of the link, so keep
+  the output private. Treat a real secret in such a file as exposed and replace
+  the secret. Then update the release with clean content or delete it. After the
+  upgrade, check that one of the listed URLs answers 404.
+
+To roll back, check out the previous tag and rebuild as usual. An older version
+serves stored `.env` names again: first repeat the `find` command and delete,
+replace or password-protect those releases.
 
 **Upgrading to the release with redacted container logs (0.10.1):** before
 this release, Caddy's container log (`docker compose logs caddy`) could record

@@ -16,11 +16,21 @@ Each release on GitHub also lists every commit and the issues it closed.
   counting as omitted, so an unset variable cannot publish publicly or create a
   second release. Leave the argument out; see [Upgrades](docs/INSTALL.md#upgrades)
   ([#92](https://github.com/ArtemD/agent-fileserver/issues/92)).
+- A tar or tar.gz made by `git archive` can be published. Its comment-only global
+  header is ignored; any other global header is still refused
+  ([#99](https://github.com/ArtemD/agent-fileserver/issues/99)).
 
 ### Fixed
 
 - An update with invalid arguments is refused before the user is asked to confirm
   it ([#92](https://github.com/ArtemD/agent-fileserver/issues/92)).
+
+### Security
+
+- `Operators:` names ending in `.env`, in any letter case, are refused, and
+  existing ones are no longer served. Find affected releases before upgrading;
+  see [Upgrades](docs/INSTALL.md#upgrades)
+  ([#99](https://github.com/ArtemD/agent-fileserver/issues/99)).
 
 ## [0.10.2] - 2026-12-22
 

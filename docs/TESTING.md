@@ -198,6 +198,11 @@ neither Caddy's runtime log nor the access log.
 Caddy determined: from `X-Forwarded-For` in proxy mode, the peer in direct
 mode.
 
+`security_test.go` runs both Caddyfiles over stored files too: paths ending in
+`.env`, also in mixed case or percent-encoded, answer 404, and ordinary files
+and the SPA fallback are still served. `archive_test.go` makes tar and tar.gz
+files with `git archive` and skips those cases without git.
+
 Run that command on Linux; the image contains a Linux executable. Without the
 variable only these external-binary tests skip. `download_snapshot_test.go`
 checks deletion and replacement at the first response byte, cancelled downloads
