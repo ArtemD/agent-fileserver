@@ -76,7 +76,8 @@ const (
 		"if release_info with its token does not show it, ask the server owner before publishing again."
 	hintCheckReleases = "Call list_releases to see whether the release exists. If it does, use it; " +
 		"if not, publish again with a NEW idempotency_key. " +
-		"The target of an update exists either way: compare updated_at, files and bytes with what you sent." + hintIncomplete
+		"The target of an update exists either way: the update went through only if updated_at is later than the start of your attempt " +
+		"(files and bytes count the unpacked content)." + hintIncomplete
 	hintPassword = "Choose a password of 8 to 72 UTF-8 bytes with no control characters (no tabs or newlines), " +
 		"or leave password out: a new release is then public and an update keeps its current access. " +
 		"reset_password generates one for an existing release."

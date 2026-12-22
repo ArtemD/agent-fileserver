@@ -34,12 +34,13 @@ Leave out any option you do not want to set: an empty `password`, `token` or
 - Check the files for passwords, API keys and private data. The server refuses
   some file names, but does not look for secrets inside files.
 - Remove what the server refuses: dotfiles, `node_modules`, source maps, key
-  files, server-side scripts, symbolic links, and `.gz` or `.br` copies next to
-  their originals.
+  files, names such as `credentials.json` or `secrets/`, server-side scripts,
+  symbolic links, and `.gz` or `.br` copies next to their originals.
 - Set `spa` to true only for a site whose own router handles paths that are not
   files or folders. The router must allow for the `/TOKEN/` prefix. On nested
   routes relative paths break too: publish once to learn the token, then update
-  with `<base href="/TOKEN/">` in `index.html`.
+  with `<base href="/TOKEN/">` in `index.html` and `spa` set again. That build
+  fits only this release: change the token to publish it as another one.
 
 ## Choose the publishing method
 
@@ -90,7 +91,8 @@ After 24 hours or with another agent key, even in the same account, a retry can
 publish again. In that case, or if the outcome is unclear, check
 `list_releases` and `release_info` first, and use a new `idempotency_key` only
 if the publish is still needed. An updated release existed before, so finding
-it proves nothing: check whether `updated_at`, `files` and `bytes` changed.
+it proves nothing: an update that went through set `updated_at` to a time after
+your attempt began. `files` and `bytes` count the unpacked content.
 
 A list marked `"incomplete": true` does not prove that a release is absent: if
 `release_info` with its token does not show it, ask the server owner before

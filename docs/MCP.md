@@ -54,9 +54,9 @@ the [panels](#panels-mcp-apps) and the publishing skill's Markdown.
 
 `publish-release` guides an agent through preparing a site, choosing a publish
 tool, updating a release in place, recovering an interrupted publish, and
-sharing the resulting link with its access and expiry. Hosts supporting the Skills extension can load it on demand. Clients
-can also publish directly with the same tools and follow their descriptions,
-results, and retry hints.
+sharing the resulting link with its access and expiry. Hosts supporting the
+Skills extension can load it on demand. Clients can also publish directly with
+the same tools and follow their descriptions, results, and retry hints.
 
 `server/discover` advertises `io.modelcontextprotocol/skills` for MCP
 2026-07-28 clients. The authenticated `skills/list` and `skills/get` methods
