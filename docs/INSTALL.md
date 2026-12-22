@@ -589,9 +589,11 @@ sudo install -o 10001 -g 10001 -m 600 "$OLD" "$DATA/manifests/$T.json"
 docker compose start api
 ```
 
-If the content was updated after that backup, the old manifest does not fit it and
-the list stays incomplete. Without a usable backup, take the release out of
-service. This keeps a copy:
+Then list the releases and open the link. If the content was updated after that
+backup, the old manifest does not fit it: the list stays incomplete, or the
+release is listed but its link does not work. If it is listed, ask an agent of
+its account to update it with its content. Otherwise, or without a usable backup,
+take the release out of service. This keeps a copy:
 
 ```sh
 docker compose stop api
@@ -602,7 +604,8 @@ sudo mv "$DATA/policies/$T.json" "../damaged-$T/policy.json"      # may be missi
 docker compose start api
 ```
 
-Afterwards list the releases again: `incomplete` is gone.
+Afterwards list the releases again: `incomplete` is gone, unless another record
+is damaged.
 
 ## Remove
 

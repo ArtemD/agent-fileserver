@@ -498,7 +498,7 @@ func (s *store) stageRelease(ctx context.Context, source string, spa bool) (_ *s
 			return nil, err
 		}
 	}
-	if err = s.freeze(stage); err != nil {
+	if err = s.freeze(ctx, stage); err != nil {
 		return nil, err
 	}
 	return r, nil
@@ -903,9 +903,9 @@ func (s *store) compressContext(ctx context.Context, src string) error {
 
 // freeze sets the final modes and makes them durable. Copied and compressed
 // files already have theirs.
-func (s *store) freeze(root string) error {
+func (s *store) freeze(ctx context.Context, root string) error {
 	return filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
+		if err = errors.Join(err, ctx.Err()); err != nil {
 			return err
 		}
 		mode := fs.FileMode(0444)
@@ -981,9 +981,13 @@ func (s *store) activeManifest(token string) (manifest, error) {
 	if !st.IsDir() {
 		return m, fmt.Errorf("release %s is not a real directory", token)
 	}
-	p := filepath.Join(s.manifests, token+".json")
+	dir, err := os.OpenRoot(s.manifests)
+	if err != nil {
+		return m, err
+	}
+	defer dir.Close()
 	// O_NONBLOCK: a FIFO in place of a manifest must not hang while locked.
-	f, err := os.OpenFile(p, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	f, err := dir.OpenFile(token+".json", os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return m, err
 	}

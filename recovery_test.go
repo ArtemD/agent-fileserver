@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"io/fs"
 	"maps"
@@ -494,5 +495,29 @@ func TestFrozenModesAreDurable(t *testing.T) {
 	want := map[string]fs.FileMode{"": 0755, "a": 0555, "a/b": 0555, ".fserver-spa": 0444}
 	if !maps.Equal(synced, want) {
 		t.Fatalf("synced %v, want %v", synced, want)
+	}
+}
+
+// Syncing many directories is slow, so a cancelled publish must stop there.
+func TestFreezeStopsWhenCancelled(t *testing.T) {
+	s := testStore(t)
+	source := t.TempDir()
+	for _, d := range []string{"a", "b", "c", "d"} {
+		if err := os.Mkdir(filepath.Join(source, d), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(source, "index.html"), []byte("x"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	synced := 0
+	s.syncDir = func(string) error { synced++; cancel(); return nil }
+	if _, err := s.stageRelease(ctx, source, false); !errors.Is(err, context.Canceled) || synced != 1 {
+		t.Fatalf("%d directories synced, %v", synced, err)
+	}
+	if left, err := os.ReadDir(s.staging); err != nil || len(left) != 0 {
+		t.Fatal("staging not cleaned", left, err)
 	}
 }
