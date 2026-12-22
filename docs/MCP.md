@@ -52,11 +52,11 @@ the [panels](#panels-mcp-apps) and the publishing skill's Markdown.
 
 ## Publishing skill
 
-`publish-release` guides an agent through choosing a publish tool, recovering
-an interrupted publish, and sharing the resulting link with its access and
-expiry. Hosts supporting the Skills extension can load it on demand. Clients
-can also publish directly with the same tools and follow their descriptions,
-results, and retry hints.
+`publish-release` guides an agent through preparing a site, choosing a publish
+tool, updating a release in place, recovering an interrupted publish, and
+sharing the resulting link with its access and expiry. Hosts supporting the
+Skills extension can load it on demand. Clients can also publish directly with
+the same tools and follow their descriptions, results, and retry hints.
 
 `server/discover` advertises `io.modelcontextprotocol/skills` for MCP
 2026-07-28 clients. The authenticated `skills/list` and `skills/get` methods
@@ -167,7 +167,8 @@ plain tar (`tar -cf media.tar -C dir .`) or a stored ZIP (`zip -0 -r`);
 compressing them again costs time and saves nothing. Stronger codecs would not
 let you publish more: `max_extract_bytes` caps the unpacked total and by
 default equals the upload limit (see `server_info`). Keep relative asset paths. Serve
-`index.html` at a directory root; otherwise the root intentionally returns 404.
+`index.html` at a directory root; otherwise the root intentionally returns 404,
+and the `notice` of the publish result starts by saying so.
 `spa: true` enables only extensionless client routes; it is not a global
 fallback.
 
@@ -191,6 +192,9 @@ The server records the attempt only just before it activates the release. A
 publish that is refused, cancelled or fails before that record leaves the key
 free, so retry with it. After the record, a failed or interrupted publish is
 ambiguous: a retry gets 409, so inspect rather than publish another copy.
+The target of an update exists either way. If its `updated_at` is not later than
+the start of the first attempt, the update did not go through. If it is later,
+that update or another one did, so check the content.
 
 ### Update a release in place
 

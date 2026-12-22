@@ -1622,6 +1622,20 @@ class MCPLive(unittest.TestCase):
         check(status == 200 and isinstance(reply.get("result"), dict), "confirmation call failed: " + tool)
         return reply["result"]
 
+    def test_38a_notice_without_root_index(self):
+        # A fresh key: the suite is close to the publish cap of its main key.
+        cls = type(self)
+        old_key, cls.key = cls.key, self.create_key(self.tag + "-rootless")
+        self.addCleanup(setattr, cls, "key", old_key)
+        args = self.site_args(expires_in_days=1)
+        args["files"][0]["path"] = "page.html"
+        first, retried = self.tool("publish_files", args), self.tool("publish_files", args)
+        check(first["token"] == retried["token"], "retry published a second release")
+        for view in (first, retried):
+            check("answers 404" in view.get("notice", ""), "notice does not warn about the missing index.html")
+        root, page = (self.request("/" + first["token"] + "/" + path, anonymous=True)[0] for path in ("", "page.html"))
+        check((root, page) == (404, 200), "a site without index.html must serve its files but not its root")
+
     def test_39_user_confirms_delete_remove_password_and_update(self):
         view = self.publish(args=self.site_args(expires_in_days=1, password=secrets.token_urlsafe(18)))
         token = view["token"]

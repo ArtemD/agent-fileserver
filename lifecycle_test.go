@@ -1011,3 +1011,45 @@ func TestLifecycleLegacyUpgradePreservesContentAndURLs(t *testing.T) {
 		t.Fatal("restart after an update changed persistent content")
 	}
 }
+
+// A site without a root index.html publishes, but its link answers 404. The
+// result says so, also on a retry, which describes the release as it is now.
+func TestNoticeWarnsWithoutRootIndex(t *testing.T) {
+	f := testAPI(t)
+	warned := func(v releaseView, want bool) {
+		t.Helper()
+		if strings.HasPrefix(v.Notice, noRootWarning) != want || !strings.Contains(v.Notice, "set_expiry") {
+			t.Fatalf("want warning %v, got notice %q", want, v.Notice)
+		}
+	}
+	rootless := siteArgs(nil, "a.html", "docs/index.html")
+	v, _ := mcpView(t, f, "publish_files", rootless)
+	warned(v, true)
+	again, _ := mcpView(t, f, "publish_files", rootless)
+	if again.Token != v.Token {
+		t.Fatal("the retry published a second release")
+	}
+	warned(again, true)
+
+	index := siteArgs(map[string]any{"token": v.Token}, "index.html", "a.html")
+	fixed, _ := mcpView(t, f, "publish_files", index)
+	warned(fixed, false)
+	again, _ = mcpView(t, f, "publish_files", rootless)
+	warned(again, false)
+
+	broken, _ := mcpView(t, f, "publish_files", siteArgs(map[string]any{"token": v.Token}, "a.html", "b.html"))
+	warned(broken, true)
+	again, _ = mcpView(t, f, "publish_files", index)
+	warned(again, true)
+	// Once expired, no link works, so the notice only says that.
+	past := time.Now().Add(-time.Minute)
+	if _, err := f.a.s.setExpiry(v.Token, &past); err != nil {
+		t.Fatal(err)
+	}
+	again, _ = mcpView(t, f, "publish_files", rootless)
+	warned(again, false)
+	for _, name := range []string{"report.pdf", "index.html"} {
+		single, _ := mcpView(t, f, "publish_files", fileArgs(name, "x", nil))
+		warned(single, false)
+	}
+}

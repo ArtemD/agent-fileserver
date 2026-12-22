@@ -8,6 +8,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/binary"
@@ -287,15 +288,41 @@ func (s *store) frontRelease(token string, now time.Time) (manifest, accessPolic
 	if err != nil {
 		return m, p, errFrontPolicy
 	}
-	// A single file is served under its name, a website by its index.html.
+	if !s.hasRoot(m) {
+		return m, p, errFrontRootless
+	}
+	return m, p, nil
+}
+
+// hasRoot reports whether the release link itself has something to serve: a
+// single file under its name, a website by its index.html. The caller holds
+// the store lock.
+func (s *store) hasRoot(m manifest) bool {
 	name := m.OriginalFilename
 	if name == "" {
 		name = "index.html"
 	}
-	if st, err := os.Lstat(filepath.Join(s.releaseDir(m), name)); err != nil || !st.Mode().IsRegular() {
-		return m, p, errFrontRootless
+	st, err := os.Lstat(filepath.Join(s.releaseDir(m), name))
+	return err == nil && st.Mode().IsRegular()
+}
+
+// noRootWarning goes into the notice of a publish whose link answers 404.
+const noRootWarning = "This site has no index.html at its top level, so the release link itself answers 404; only links to its files work. " +
+	"Publish an update with a top-level index.html, or give the user the link of a file."
+
+// rootWarning is noRootWarning if it applies to the release as it is now, for
+// a retry that is answered from the record. An expired release has no working
+// links at all, which its notice says.
+func (s *store) rootWarning(ctx context.Context, token string, now time.Time) string {
+	unlock, err := s.lockContext(ctx)
+	if err != nil {
+		return ""
 	}
-	return m, p, nil
+	defer unlock()
+	if m, err := s.activeManifest(token); err != nil || m.OriginalFilename != "" || m.expired(now) || s.hasRoot(m) {
+		return ""
+	}
+	return noRootWarning
 }
 
 type frontPageReport struct {

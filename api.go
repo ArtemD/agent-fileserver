@@ -64,8 +64,9 @@ type releaseView struct {
 	// fields they do not know. AfterExpiry also hides the manifest's field.
 	AfterExpiry string `json:"after_expiry,omitempty"`
 	Expired     bool   `json:"expired,omitempty"`
-	// Notice is set on publish, update and set_expiry results: one sentence
-	// on when the link stops working and how to change that.
+	// Notice is set on publish, update and set_expiry results: when the link
+	// stops working and how to change that. A publish whose link answers 404
+	// says so first.
 	Notice string `json:"notice,omitempty"`
 }
 
@@ -790,6 +791,16 @@ func expiryNotice(m manifest, now time.Time) string {
 		"tell the user when the link stops working.", at, max(days, 0))
 }
 
+// publishNotice is the notice of a publish result: a warning, if any, first.
+// It shares the notice field because older versions refuse a replay record
+// with a field they do not know.
+func publishNotice(warning string, m manifest, now time.Time) string {
+	if warning == "" {
+		return expiryNotice(m, now)
+	}
+	return warning + " " + expiryNotice(m, now)
+}
+
 func (a *apiServer) expiry(w http.ResponseWriter, r *http.Request, id string, m manifest, confirmation *releaseConfirmation) {
 	var body struct {
 		ExpiresInDays *int    `json:"expires_in_days"`
@@ -1273,7 +1284,7 @@ func (a *apiServer) publishSpool(ctx context.Context, w http.ResponseWriter, id 
 			apiError(w, 500, id, "could not read release policy")
 			return
 		}
-		view.Notice = expiryNotice(current, now)
+		view.Notice = publishNotice(a.s.rootWarning(ctx, current.Token, now), current, now)
 		apiJSON(w, 201, view)
 		return
 	}
@@ -1361,7 +1372,7 @@ func (a *apiServer) publishSpool(ctx context.Context, w http.ResponseWriter, id 
 	if opts.AfterExpiry = meta.AfterExpiry; opts.AfterExpiry == nil && meta.Token == "" {
 		opts.AfterExpiry = &a.cfg.DefaultAfterExpiry
 	}
-	m, _, e := a.s.publishRelease(ctx, source, opts)
+	m, warning, e := a.s.publishRelease(ctx, source, opts)
 	if e != nil && !intentMayExist { // Certainly nothing was published or recorded.
 		switch {
 		case errors.Is(e, errKeyInactive):
@@ -1401,7 +1412,7 @@ func (a *apiServer) publishSpool(ctx context.Context, w http.ResponseWriter, id 
 		apiError(w, 500, id, "publish outcome is ambiguous; list your uploads before retrying")
 		return
 	}
-	view.Notice = expiryNotice(m, now)
+	view.Notice = publishNotice(warning, m, now)
 	record.Release = view.stored()
 	if _, e = a.persistReplay(rp, record); e != nil {
 		if rw, ok := w.(*apiResponse); ok {

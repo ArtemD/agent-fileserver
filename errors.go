@@ -75,7 +75,10 @@ const (
 	hintIncomplete       = " A list marked \"incomplete\": true does not prove a release is absent: " +
 		"if release_info with its token does not show it, ask the server owner before publishing again."
 	hintCheckReleases = "Call list_releases to see whether the release exists. If it does, use it; " +
-		"if not, publish again with a NEW idempotency_key." + hintIncomplete
+		"if not, publish again with a NEW idempotency_key. " +
+		"The target of an update exists either way: if its updated_at is not later than the start of your FIRST attempt with this " +
+		"idempotency_key, the update did not go through. If it is later, that update or another one did: check the content before " +
+		"publishing again (files and bytes count the unpacked content)." + hintIncomplete
 	hintPassword = "Choose a password of 8 to 72 UTF-8 bytes with no control characters (no tabs or newlines), " +
 		"or leave password out: a new release is then public and an update keeps its current access. " +
 		"reset_password generates one for an existing release."

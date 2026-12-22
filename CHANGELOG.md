@@ -10,6 +10,23 @@ Each release on GitHub also lists every commit and the issues it closed.
 
 ## [Unreleased]
 
+### Changed
+
+- The `publish-release` skill now covers preparing a site, updating a release in
+  place, checking an interrupted update, and restoring an expired link
+  ([#116](https://github.com/ArtemD/agent-fileserver/issues/116)).
+- The publish tools describe `spa`, and say that an update replaces all files
+  ([#116](https://github.com/ArtemD/agent-fileserver/issues/116)).
+
+### Fixed
+
+- The `notice` of a publish result says when a website has no top-level
+  `index.html`, so its link answers 404. Before, the result looked like a success
+  ([#116](https://github.com/ArtemD/agent-fileserver/issues/116)).
+- The hint for an unclear publish no longer suggests that an update succeeded
+  because the release exists
+  ([#116](https://github.com/ArtemD/agent-fileserver/issues/116)).
+
 ## [0.15.0] - 2026-12-22
 
 ### Added
