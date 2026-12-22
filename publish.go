@@ -854,19 +854,22 @@ func (s *store) compressContext(ctx context.Context, src string) error {
 			defer os.Remove(name)
 			var e error
 			if kind == "gz" {
-				in, openErr := os.Open(src)
-				if openErr != nil {
+				in, e := os.Open(src)
+				if e != nil {
 					tmp.Close()
-					return openErr
+					return e
 				}
-				z, levelErr := gzip.NewWriterLevel(tmp, 6)
-				if levelErr != nil {
+				z, e := gzip.NewWriterLevel(tmp, 6)
+				if e != nil {
 					in.Close()
 					tmp.Close()
-					return levelErr
+					return e
 				}
 				_, copyErr := io.Copy(z, contextReader{ctx, in})
-				e = errors.Join(copyErr, z.Close(), in.Close())
+				if e = errors.Join(copyErr, z.Close(), in.Close()); e != nil {
+					tmp.Close()
+					return e
+				}
 			} else {
 				cmd := exec.CommandContext(ctx, "brotli", "-q", "6", "-c", "--", src)
 				cmd.WaitDelay = 2 * time.Second
