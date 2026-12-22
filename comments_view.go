@@ -595,6 +595,9 @@ func (s *store) retireViewLocked(m manifest, view string) (drop func()) {
 	dir := filepath.Join(views, view)
 	err := func() (err error) {
 		st, err := os.Lstat(views)
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil // already gone
+		}
 		if err != nil {
 			return err
 		}
@@ -616,7 +619,9 @@ func (s *store) retireViewLocked(m manifest, view string) (drop func()) {
 				err = errors.Join(err, os.Chmod(views, 0555))
 			}
 		}()
-		if st, err = os.Lstat(dir); err != nil {
+		if st, err = os.Lstat(dir); errors.Is(err, fs.ErrNotExist) {
+			return nil
+		} else if err != nil {
 			return err
 		}
 		if !st.IsDir() {
@@ -634,7 +639,7 @@ func (s *store) retireViewLocked(m manifest, view string) (drop func()) {
 		}
 		return nil
 	}()
-	if err != nil && !errors.Is(err, fs.ErrNotExist) { // already gone is fine
+	if err != nil {
 		failed()
 	}
 	return drop
