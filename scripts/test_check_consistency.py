@@ -10,6 +10,10 @@ import unittest
 ROOT = Path(__file__).resolve().parent.parent
 SITE = ":8001 {\n\treverse_proxy unix//run/agent-fileserver-api/http.sock\n}\n"
 OVERRIDE = "services:\n  caddy:\n    privileged: true\n"
+# Lines that occur once in compose.yaml, inside the geoip service.
+UPDATER = '    command: ["geoip-update"]\n'
+UPDATER_USER = '    user: "10003:10003"\n'
+UPDATER_NETWORK = "    networks: [geoip]\n"
 # name: (file, text to replace or None to append, new text, expected message)
 FAULTS = {
     "extra site, proxy": ("deploy/caddy/Caddyfile.proxy", "http://:8000 {", SITE + "http://:8000 {", "adds no route"),
@@ -28,6 +32,16 @@ FAULTS = {
     "floating Caddy tag": (".github/workflows/test.yml", None, "\n# image: caddy:2\n", "not caddy:2"),
     "test grouping": (".github/workflows/test.yml", "github.sha", "github.ref", "concurrency block"),
     "security grouping": (".github/workflows/security.yml", "github.sha", "github.ref", "concurrency block"),
+    "updater without profile": ("compose.yaml", "    profiles: [geoip]\n", "", "only with the geoip profile"),
+    "updater on host network": ("compose.yaml", UPDATER_NETWORK, "    network_mode: host\n", "only the geoip network"),
+    "updater on edge network": ("compose.yaml", UPDATER_NETWORK, "    networks: [geoip, edge]\n",
+                                "only the geoip network"),
+    "updater healthcheck": ("compose.yaml", "    healthcheck:\n      disable: true\n", "", "disable the image"),
+    "updater extra mount": ("compose.yaml", "      - geoip:/geoip\n    depends_on:",
+                            "      - geoip:/geoip\n      - socket:/socket\n    depends_on:", "only the geoip volume"),
+    "updater user": ("compose.yaml", UPDATER_USER, '    user: "10001:10001"\n', "run as 10003:10003"),
+    "writable database": ("compose.yaml", "geoip:/geoip:ro", "geoip:/geoip", "read-only at /geoip"),
+    "updater port": ("compose.yaml", UPDATER, UPDATER + '    ports: ["9000:9000"]\n', "publish no ports"),
     "yaml workflow": (".github/workflows/extra.yaml", None, "permissions: write-all\n", "review status"),
 }
 

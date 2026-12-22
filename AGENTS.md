@@ -15,6 +15,8 @@ interface is remote MCP** (`/mcp`, Streamable HTTP, stateless). It runs **only
 as Docker Compose**: an official Caddy container serves release bytes and routes
 `/mcp` and the ticket-only `PUT /_upload` over a Unix socket to the Go service
 container, which has no network and calls the shared release core in-process.
+An optional `geoip` compose service (`geoip-update`, the same image) downloads the
+DB-IP Lite country database from one constant address.
 Upload tickets are minted only by the `begin_upload` MCP tool; `PUT /_upload`
 is neither a management API nor a form. There is no REST API, web UI, upload
 form, Python client, native installer or CLI publishing. Hosts that support
@@ -49,7 +51,7 @@ an already running disposable test stack. Never set that flag on an install host
 | `.claude/skills/idea/SKILL.md` | Workflow for shaping an idea with the owner and logging it; not embedded in the server |
 | `CHANGELOG.md` | Keep a Changelog record per version; release notes are taken from it |
 | `compose.yaml`, `compose.direct.yaml`, `.env.example` | The deployment: services, hardening, volumes, config |
-| `Dockerfile` | Go service image (UID 10001), embeds `ui/` and `skills/`; Caddy uses the official image |
+| `Dockerfile` | Go service image (UID 10001; the `geoip` updater runs it as UID 10003), embeds `ui/` and `skills/`; Caddy uses the official image |
 | `deploy/caddy/` | `Caddyfile.proxy`, `Caddyfile.direct`, shared `routes.caddy` |
 | `scripts/exe-dev-up.sh` | One-shot setup on an exe.dev VM |
 | `Makefile` | Shared local and CI checks; live integration requires a disposable test host |
@@ -71,6 +73,11 @@ an already running disposable test stack. Never set that flag on an install host
 | `api.go` | Auth, rate limits, in-process release core, Caddy `forward_auth` endpoint (also refuses expired releases), expiry sweeper |
 | `recovery.go` | Data directory lock of `serve` and removal of crash leftovers at start, by exact name and type |
 | `visits.go` | Visit records: what counts as a visit or a bot, reduced browser, system, country and referrer values, the one worker that owns `data/visits` |
+| `geoip.go` | Country database: paths, limits, validation and lookup, shared by the service and the updater |
+| `geoip_reader.go` | Service side: loads and reloads the database when `FSERVER_COUNTRY_SOURCE` is `dbip` |
+| `geoip_update.go` | `geoip-update` command: downloads the DB-IP Lite database from one constant address and installs it |
+| `testdata/country.mmdb` | Tiny synthetic country database for Go tests, written by `tests/geoip_fixture.py` |
+| `tests/geoip_fixture.py` | Write the synthetic country database, or check that the committed one is current |
 | `publish.go`, `archive*.go`, `security.go` | Publisher (new release and in-place update), archive extraction, keys, policies |
 | `confirm.go` | Human confirmation of deletes, password removal and updates in place (MCP 2026-07-28 elicitation, signed `requestState`) |
 | `errors.go` | Error responses: stable error strings plus a next-step `hint` for every one |
@@ -163,8 +170,12 @@ A change is not finished until **all** of these are updated in the same commit:
   traversal, links, special files, secrets and limit violations.
 - Redact secrets: never log request bodies, passwords, uploaded content, raw MCP
   arguments or keys. New credential headers must be redacted in the Caddy log.
-- Keep containers hardened: non-root, read-only root, `cap_drop: [ALL]`,
-  no-new-privileges, the API with `network_mode: none` and a read-only key registry.
+- Our code connects out only in `geoip-update`, to its constant DB-IP address. No
+  setting, argument, environment variable or redirect may change it. (In direct
+  mode the official Caddy also requests certificates.)
+- Keep containers hardened, the `geoip` updater included: non-root, read-only
+  root, `cap_drop: [ALL]`, no-new-privileges, the API with `network_mode: none`
+  and a read-only key registry.
 
 **Ask first**
 - New dependencies, new MCP tools, changes to limits, auth or the security model.

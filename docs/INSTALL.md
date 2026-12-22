@@ -34,6 +34,8 @@ cp .env.example .env    # then edit
 | `FSERVER_MAX_ENTRIES` | Optional. Most files and directories in an uploaded archive (ZIP is limited to 65,534 anyway) |
 | `FSERVER_DEFAULT_EXPIRY_DAYS` | Optional. Days until a new release is deleted automatically; `0` means new releases never expire. Range 0 to 3650. An agent can override it per release with `expires_in_days` or `set_expiry`; `server_info` shows it as `default_expiry_days` |
 | `FSERVER_RECORD_VISITS` | Optional. `true` (default) records [visits](#visit-records) to releases; `false` records nothing new. Any other value stops the service at start. `server_info` shows it as `visits.recording` |
+| `FSERVER_COUNTRY_SOURCE` | Optional. Where the [country](#country) of a new visit comes from: `header` (default, Cloudflare's) or `dbip` (the local database). Any other value stops the service at start |
+| `COMPOSE_PROFILES` | Set to `geoip` to run the [country database](#country) updater |
 | `COMPOSE_FILE` | Set to `compose.yaml:compose.direct.yaml` to make direct mode the default |
 
 See [default limits and expiry](MCP.md#limits-and-real-client-testing). Lowering
@@ -140,17 +142,19 @@ the key registry read-only, so a compromised service cannot mint keys.
 | `api` container (`agent-fileserver:local`, UID 10001) | MCP service; **no network**, private Unix socket only. The MCP Apps panels (`ui/`) are embedded in its binary, so there is nothing extra to deploy or mount |
 | `caddy` container (`caddy:2.11.9-alpine`, UID 10002) | Public edge; serves `data/public` read-only, routes only `/mcp` and the ticket-only `PUT /_upload` |
 | `admin` (profile, on demand) | Key administration; no network |
+| `geoip` (profile `geoip`, optional; `agent-fileserver:local`, UID 10003) | Downloads the [country database](#country); its own network, no ports, mounts only the `geoip` volume |
 | `init` (one-shot) | Creates host directories with the right owners, then exits |
 | `data/public/` | Immutable public release bytes |
 | `data/{policies,manifests,credentials,staging,incoming,trash,api-state}/` | Private state (`0700`, UID 10001) |
 | `data/visits/` | Private [visit records](#visit-records), one file per release (`0700`, UID 10001) |
 | `logs/access.json` | Private rotated JSON access log (`0600`, UID 10002; read with `sudo`) |
-| Volumes `socket`, `caddy-state` | API socket; Caddy certificates/state |
+| Volumes `socket`, `caddy-state`, `geoip` | API socket; Caddy certificates/state; country database (read-only in `api`, empty unless enabled) |
 
 All long-running containers have a read-only root filesystem, drop all Linux
 capabilities (Caddy keeps only the one its official binary needs to start), set
-no-new-privileges, restart `unless-stopped` and have health checks. Docker logs
-rotate at 10 MB × 5 per container.
+no-new-privileges and restart `unless-stopped`. `api` and `caddy` have health
+checks; `geoip` has none, so read its log. Docker logs rotate at 10 MB × 5 per
+container.
 
 ## Panels in the chat
 
@@ -221,14 +225,6 @@ files). Nothing new is recorded. Stored visits stay readable until they are 90
 days old or their release is deleted. `true` turns recording on again, and
 `list_visits` reports the latest pause as `gap`.
 
-**Country** is recorded only when the request carries `CF-IPCountry`, which
-Cloudflare adds when the server is behind it: in the Cloudflare dashboard open
-the domain, then **Network**, and turn on **IP Geolocation**. Without it the
-country is unknown. To check, open a release from a browser and ask an agent to
-`list_visits`. If visitors can also reach the server without passing through
-Cloudflare, they can send any country they like, so restrict the origin to
-Cloudflare (for example with a tunnel or a firewall) before you rely on it.
-
 **Not the access log.** `logs/access.json` is Caddy's own log, with IP addresses
 and request headers, rotated and kept for up to 14 days. This setting and the
 steps below do not change it.
@@ -246,11 +242,121 @@ For one release, remove only `"$DATA/visits/TOKEN.json"`. Its totals start again
 from zero, but `recorded_since` still shows the earlier date. Backups made earlier
 still hold the old records.
 
+### Country
+
+`FSERVER_COUNTRY_SOURCE` chooses where the country of a new visit comes from.
+Visits already stored keep theirs.
+
+**Cloudflare's header** (`header`, default). Country is recorded only when the
+request carries `CF-IPCountry`, which Cloudflare adds when the server is behind
+it: in the Cloudflare dashboard open the domain, then **Network**, and turn on
+**IP Geolocation**. Without it the country is unknown. If visitors can also reach
+the server without passing through Cloudflare, they can send any country they
+like, so restrict the origin to Cloudflare (for example with a tunnel or a
+firewall) before you rely on it.
+
+**Local DB-IP Lite database** (`dbip`, opt-in). The `geoip` container downloads
+the free database from `download.db-ip.com`, and the service looks up the
+visitor's address itself. The address is used in memory only: it is not added to
+visit records or sent to DB-IP. DB-IP sees the server's outbound address when it
+downloads. `CF-IPCountry` is then ignored, and an address that cannot be looked
+up gives an unknown country.
+[IP Geolocation by DB-IP](https://db-ip.com), licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Keep this credit when
+you show or share countries.
+
+To enable it:
+
+1. Add both lines to `.env`:
+
+   ```sh
+   COMPOSE_PROFILES=geoip
+   FSERVER_COUNTRY_SOURCE=dbip
+   ```
+
+2. Run your usual `up` command:
+
+   ```sh
+   FSERVER_VERSION=$(git describe --tags --always --dirty) docker compose up -d --build --wait --force-recreate
+   ```
+
+   In direct mode give both files:
+
+   ```sh
+   FSERVER_VERSION=$(git describe --tags --always --dirty) docker compose -f compose.yaml -f compose.direct.yaml up -d --build --wait --force-recreate
+   ```
+
+   On exe.dev run `scripts/exe-dev-up.sh`.
+
+The server needs DNS and outbound HTTPS to `download.db-ip.com`. The updater
+does not use proxy variables and follows no redirects.
+
+**Check it.** Within a few minutes `server_info` shows `visits.country` with
+`"source": "dbip"` and a `database_date`. Then open a release in a browser and
+ask an agent to `list_visits`. If `database_date` stays `null`, read
+`docker compose logs geoip`.
+
+**It stays current by itself.** The updater checks once a day and downloads one
+file a month, about 4 MB (8 MB on disk). If a download fails it keeps the old
+file and tries again later. With no file yet, it retries after 15 minutes, then
+less often, up to every 6 hours. Each check writes one line to
+`docker compose logs geoip`, with `result` `current`, `installed` or `failed` and
+the `database_date`. A database older than 90 days still answers lookups, but
+`server_info` shows `"database_old": true`.
+
+**Set both lines or neither:**
+
+| Set | What happens |
+|---|---|
+| Only `FSERVER_COUNTRY_SOURCE=dbip` | Nothing downloads. Countries are unknown, or come from a database left in the volume, which grows old. `server_info` shows `database_date` `null` or `database_old` `true`. Cloudflare's header stays ignored |
+| Only `COMPOSE_PROFILES=geoip` | The file is downloaded and not used. Countries still come from Cloudflare's header |
+
+**Which address is looked up** depends on your deployment:
+
+| Deployment | Looked up | What to do |
+|---|---|---|
+| Direct mode | The connecting address | Nothing |
+| Proxy mode, frontend on the same host that sets or appends `X-Forwarded-For` (such as exe.dev) | The visitor | Nothing |
+| Frontend that passes a visitor's own `X-Forwarded-For` through | Whatever the visitor sent: forgeable | Make the frontend set or append the header |
+| Cloudflare in front of another proxy | Often the Cloudflare edge, not the visitor | Keep `header` |
+| Frontend on another machine | Possibly the frontend itself | Check first: open a release from a known country and compare |
+
+A visitor on a VPN shows the country of its exit. Tor is not reported. IPv6
+addresses are less accurate than IPv4.
+
+**Disable it.** Do this while the `geoip` service is still in your Compose files,
+so before checking out an older version:
+
+1. Remove the container:
+
+   ```sh
+   docker compose --profile geoip rm -sf geoip
+   ```
+
+2. Remove both lines from `.env`.
+3. Run your usual `up` command again, so the service returns to the header.
+
+In direct mode add both `-f` files to these commands.
+
+The database may stay in the volume: nothing reads it in header mode. To delete
+it, use a one-off container that mounts only that volume. `docker volume rm`
+fails while the `api` and `init` containers refer to it.
+
+```sh
+docker run --rm --network none --user 10003:10003 -v agent-fileserver_geoip:/geoip \
+  alpine:3.25.1 sh -c 'rm -f /geoip/country.mmdb /geoip/.country-*.tmp'
+```
+
+The volume is named `agent-fileserver_geoip` unless you changed the Compose
+project name. **Never run `docker compose down -v`:** it also deletes Caddy's
+certificates.
+
 ## Logs and status
 
 ```sh
 docker compose ps                         # health of api and caddy
 docker compose logs -f api                # MCP operations audit and expiry deletions (never secrets)
+docker compose logs geoip                 # country database checks, if enabled
 docker compose logs -f caddy              # Caddy's own errors, keys redacted
 sudo tail -F logs/access.json             # every request, keys redacted
 ```
@@ -313,14 +419,15 @@ Do every upgrade, by hand or by an agent, in this order:
    Recreating the containers drops pending upload tickets and confirmations:
    clients ask for new ones.
 5. **Do the notes' steps** that come after the upgrade.
-6. **Verify:** `docker compose ps` shows both services healthy, `server_info`
+6. **Verify:** `docker compose ps` shows `api` and `caddy` healthy (and `geoip`
+   running, if you enabled it), `server_info`
    reports the new `version`, `token list` still lists your keys, and
    `python3 tests/mcp_live.py` passes. It works in an account of its own with a
    one-day key it revokes, so it never sees or touches your releases.
 7. **Roll back** if something is wrong: `git checkout` the previous tag and run
    the same `docker compose ... up` command, with `--force-recreate` and, in
    direct mode, both `-f` files. Use that command on exe.dev too: the script in
-   an older tag may lack these safeguards. Read the 0.10.1 note first if you go back past it. If a note says the new version changed data, restore
+   an older tag may lack these safeguards. Read the 0.10.1 note first if you go back past it, and the 0.13.0 note if you enabled the country database. If a note says the new version changed data, restore
    the step 3 backup as that note describes.
 
 `FSERVER_VERSION` is a build-time variable that stamps the version shown by
@@ -339,6 +446,23 @@ new domain from the first response; no migration runs and no manifest is
 rewritten. Links already handed out on the old domain keep working only while
 that hostname still reaches this server, so keep it pointed here (or redirect
 it) until those links have aged out.
+
+**Upgrading to the release with local country lookup (0.13.0):** nothing changes
+unless you enable it. Countries still come from Cloudflare's header. A new, empty
+volume `geoip` is created. Releases, keys, links and stored visits do not change.
+
+1. Back up and upgrade as usual.
+2. Optional: to look up countries in a local DB-IP Lite database, add the two
+   `.env` lines and run your `up` command again, as in [Country](#country). First
+   check in its table which address your deployment looks up.
+3. Check: `server_info` shows `"country": {"source": "header", …}` inside
+   `visits`, or `dbip` with a `database_date` within a few minutes if you enabled
+   it.
+4. To roll back: if you enabled it, [disable it](#country) first, while the
+   `geoip` service is still defined. Then check out the previous tag and run the
+   `up` command. 0.12.0 reads the stored visits but shows no DB-IP credit, so
+   credit DB-IP when you share those countries, or
+   [erase the stored visits](#visit-records).
 
 **Upgrading to the release with visit records (0.12.0):** the service starts
 recording [visits](#visit-records) to all releases, existing ones included, as
@@ -594,6 +718,9 @@ Keep backups private (they contain key hashes, policies and visit records); neve
 commit them. A restore brings back the visit records of that time; entries older
 than 90 days are removed again.
 
+The `geoip` volume need not be backed up: the updater downloads the database
+again.
+
 To restore, keep publishing clients and `/mcp` closed until the checks pass:
 
 1. Note which keys are revoked now:
@@ -618,8 +745,8 @@ To restore, keep publishing clients and `/mcp` closed until the checks pass:
    Before starting the service, compare `token list` with step 1 and revoke
    again every key that was revoked since the backup:
    `docker compose run --rm -T admin token revoke LABEL`.
-5. Start with the upgrade command ([Upgrades](#upgrades)), then check that both
-   services are healthy, `server_info` answers, `token list` shows the expected
+5. Start with the upgrade command ([Upgrades](#upgrades)), then check that `api` and
+   `caddy` are healthy, `server_info` answers, `token list` shows the expected
    keys, your releases are listed and a protected release still asks for its
    password. Then reopen, and delete `$DATA.old` once you no longer need it.
 

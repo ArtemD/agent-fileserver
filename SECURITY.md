@@ -14,7 +14,8 @@ Never upload an incident backup or a secret handoff to the public repository.
 
 No supported interface exposes shell execution, arbitrary URL fetching,
 credential administration or uploaded code execution. If a proposed fix adds
-one of those, it is not an acceptable shortcut.
+one of those, it is not an acceptable shortcut. The optional country updater
+connects to one constant DB-IP address, which nothing can change.
 
 Run tests and dependency vulnerability checks before upgrades. A successful scan
 or test run is not a penetration-test certification or a guarantee of safety.

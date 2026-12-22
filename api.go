@@ -43,6 +43,9 @@ type apiConfig struct {
 	DefaultExpiryDays int `json:"default_expiry_days"`
 	// DisableVisits stops recording new visits (FSERVER_RECORD_VISITS=false).
 	DisableVisits bool `json:"-"`
+	// CountryFile is the local country database; empty takes the country from
+	// the CF-IPCountry header (FSERVER_COUNTRY_SOURCE).
+	CountryFile string `json:"-"`
 }
 
 // maxExpiryDays bounds expires_in_days and FSERVER_DEFAULT_EXPIRY_DAYS (about ten years).
@@ -86,7 +89,8 @@ type apiServer struct {
 	mcpAdmission      chan struct{}
 	mcpSmallAdmission chan struct{}
 	visits            *visitLog
-	ownHost           string // the base URL hostname, never a referrer
+	country           *countryReader // nil: the header is the source
+	ownHost           string         // the base URL hostname, never a referrer
 	tickets           map[[32]byte]uploadTicket
 	uploadSlot        chan struct{}
 	// persistReplay is writeReplay; tests replace it to fail one write.
@@ -172,6 +176,10 @@ func newAPIServer(s *store, tokens *tokenStore, cfg apiConfig) (*apiServer, erro
 	// serve starts it, once it holds the data directory lock.
 	if a.visits, err = newVisitLog(filepath.Join(s.root, "visits"), s.public, !cfg.DisableVisits, cfg.MinFreeBytes); err != nil {
 		return nil, err
+	}
+	// serve starts it too.
+	if cfg.CountryFile != "" {
+		a.country = newCountryReader(cfg.CountryFile)
 	}
 	a.mcpAdmission = make(chan struct{}, 1)
 	a.mcpSmallAdmission = make(chan struct{}, mcpSmallSlots)
@@ -543,7 +551,7 @@ func (a *apiServer) ServeHTTP(out http.ResponseWriter, r *http.Request) {
 		}
 		apiJSON(w, 200, map[string]any{"version": buildVersion, "namespace": a.cfg.Namespace, "agent": identity.Label, "account": identity.Account,
 			"default_expiry_days": a.cfg.DefaultExpiryDays, "disk": disk,
-			"visits": map[string]any{"recording": !a.cfg.DisableVisits, "max_visits": visitMaxStored, "max_days": visitMaxDays},
+			"visits": map[string]any{"recording": !a.cfg.DisableVisits, "max_visits": visitMaxStored, "max_days": visitMaxDays, "country": a.country.status()},
 			"limits": map[string]any{"max_upload_bytes": mcpLimits.MaxUploadBytes, "max_extract_bytes": mcpLimits.MaxExtractBytes, "max_entries": mcpLimits.MaxEntries, "min_free_bytes": a.cfg.MinFreeBytes, "min_free_inodes": minFreeInodes, "publish_limit": a.cfg.PublishLimit, "publish_window_seconds": 3600, "request_timeout_seconds": 170},
 			"upload": map[string]any{"max_bytes": a.cfg.MaxUploadBytes, "max_extract_bytes": a.cfg.MaxExtractBytes, "max_entries": a.cfg.MaxEntries, "ticket_seconds": int(uploadTicketTTL / time.Second), "max_pending_tickets": uploadMaxPending}})
 		return
@@ -1503,6 +1511,14 @@ func (a *apiServer) authorize(w http.ResponseWriter, r *http.Request, id string)
 	w.Header().Set("X-Fserver-Content-Root", m.contentRoot())
 	// Only an allowed request is a visit; offer never waits.
 	if visit, ok := newVisitEvent(r.Header, m, rel, slash, a.ownHost, time.Now()); ok {
+		// With a database the header is never used. The address is looked up only
+		// for a visit that will be listed, and is not kept.
+		if a.country != nil {
+			visit.country = ""
+			if !a.cfg.DisableVisits && !visit.bot {
+				visit.country = a.country.lookup(clientIP(r))
+			}
+		}
 		a.visits.offer(visit)
 	}
 	w.WriteHeader(204)

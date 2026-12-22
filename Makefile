@@ -35,6 +35,7 @@ lint:
 	go mod verify
 	python3 scripts/check_release.py --self-test
 	python3 scripts/check_consistency.py
+	python3 -B tests/geoip_fixture.py check
 	python3 -B scripts/test_check_consistency.py
 	python3 -B scripts/test_mcp_docs.py
 	python3 -B scripts/test_pr_flow.py
@@ -51,6 +52,7 @@ integration:
 	python3 -B tests/http_acceptance.py
 	FSERVER_TEST_LARGE=1 python3 -B tests/mcp_live.py
 	python3 -B tests/access_logging.py
+	python3 -B tests/geoip_live.py
 
 # lint includes docs-check via check_consistency.py.
 verify: lint test ui-test

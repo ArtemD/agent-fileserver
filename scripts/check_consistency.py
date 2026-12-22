@@ -60,7 +60,7 @@ for tool in tools:
 
 # 2. Every runnable test file is documented in docs/TESTING.md (or the container doc).
 testing = read("docs/TESTING.md")
-helpers = {"tests/mcp_fixture.py"}
+helpers = {"tests/mcp_fixture.py", "tests/geoip_fixture.py"}
 for path in tracked():
     if path.startswith("tests/") and path.endswith(".py") and path not in helpers:
         if Path(path).name not in testing:
@@ -232,7 +232,7 @@ makefile = read("Makefile")
 for target, commands in {
     "lint": ("go vet .", "gofmt -l", "go mod verify", "python3 scripts/check_consistency.py",
              "scripts/test_check_consistency.py", "scripts/test_mcp_docs.py", "scripts/test_pr_flow.py", "scripts/test_prepare_release.py",
-             "py_compile", "scripts/exe-dev-up.sh .githooks/commit-msg .githooks/pre-push", "sh -n"),
+             "tests/geoip_fixture.py check", "py_compile", "scripts/exe-dev-up.sh .githooks/commit-msg .githooks/pre-push", "sh -n"),
     "test": ("go test -race .", "FSERVER_TEST_CADDY_BIN"),
     "ui-test": ("tests/ui_*.test.mjs", 'node "$$test"'),
     "integration": ("FSERVER_DISPOSABLE_HOST", "FSERVER_TEST_LARGE=1",
@@ -310,7 +310,9 @@ if "workflow_call:" not in workflow:
     fail("test.yml must be reusable (workflow_call) so releases run the same checks")
 
 # 5. Container hardening and pinned images (from compose's own rendered config).
-env = dict(os.environ, FSERVER_DOMAIN="files.example.com")
+# Empty values beat a local .env and behave like unset ones, so neither the shell
+# nor .env can switch a profile or the country source on in what is checked.
+env = dict(os.environ, FSERVER_DOMAIN="files.example.com", COMPOSE_PROFILES="", FSERVER_COUNTRY_SOURCE="")
 # Explicit -f files: a local COMPOSE_FILE or override file cannot change what is
 # checked. Compose loads some other names by itself, so none may be tracked.
 extra = [p for p in tracked() if re.fullmatch(r"(docker-)?compose[^/]*\.ya?ml", p)
@@ -318,14 +320,45 @@ extra = [p for p in tracked() if re.fullmatch(r"(docker-)?compose[^/]*\.ya?ml", 
 if extra:
     fail("only compose.yaml and compose.direct.yaml may be tracked, not " + ", ".join(extra))
 for mode, files in (("proxy", ["compose.yaml"]), ("direct", ["compose.yaml", "compose.direct.yaml"])):
-    rendered = subprocess.run(["docker", "compose", *(a for f in files for a in ("-f", f)),
-                               "--profile", "admin", "config", "--format", "json"],
-                              cwd=ROOT, env=env, capture_output=True, text=True)
-    if rendered.returncode != 0:
-        fail(f"{mode} mode: docker compose config failed: " + rendered.stderr.strip()[:200])
+    configs = []
+    for profiles in (["admin"], ["admin", "geoip"]):
+        rendered = subprocess.run(["docker", "compose", *(a for f in files for a in ("-f", f)),
+                                   *(a for p in profiles for a in ("--profile", p)), "config", "--format", "json"],
+                                  cwd=ROOT, env=env, capture_output=True, text=True)
+        if rendered.returncode != 0:
+            fail(f"{mode} mode: docker compose config failed: " + rendered.stderr.strip()[:200])
+            break
+        configs.append(json.loads(rendered.stdout))
+    if len(configs) != 2:
         continue
-    services = json.loads(rendered.stdout)["services"]
-    for name in ("api", "caddy", "admin"):
+    if "geoip" in configs[0]["services"]:
+        fail(f"{mode} mode: compose service geoip must run only with the geoip profile")
+    services = configs[1]["services"]
+    # The updater talks to the internet, so it gets nothing else.
+    geoip = services.get("geoip", {})
+    network = configs[1].get("networks", {}).get("geoip", {})
+    mounted = [(m.get("type"), m.get("source"), m.get("target"), bool(m.get("read_only")))
+               for m in geoip.get("volumes", [])]
+    for ok, rule in (
+            (geoip.get("user") == "10003:10003", "run as 10003:10003"),
+            (list(geoip.get("networks") or {}) == ["geoip"] and "network_mode" not in geoip,
+             "join only the geoip network"),
+            (network.get("driver", "bridge") == "bridge" and not network.get("internal")
+             and not network.get("external"), "use an ordinary bridge network of this project"),
+            (not geoip.get("ports"), "publish no ports"),
+            (mounted == [("volume", "geoip", "/geoip", False)], "mount only the geoip volume at /geoip"),
+            (geoip.get("healthcheck") == {"disable": True}, "disable the image's healthcheck"),
+            (geoip.get("command") == ["geoip-update"] and not geoip.get("entrypoint"), "run only geoip-update"),
+            (not geoip.get("cap_add"), "add no capabilities"),
+            (geoip.get("image") == "agent-fileserver:local" and "build" not in geoip
+             and geoip.get("pull_policy") == "never", "run the image api builds, never a pulled one")):
+        if not ok:
+            fail(f"{mode} mode: compose service geoip must {rule}")
+    if any("geoip" in svc.get("depends_on", {}) for svc in services.values()):
+        fail(f"{mode} mode: no compose service may depend on geoip")
+    if [name for name, svc in services.items() if "geoip" in (svc.get("networks") or {})] not in ([], ["geoip"]):
+        fail(f"{mode} mode: only compose service geoip may join the geoip network")
+    for name in ("api", "caddy", "admin", "geoip"):
         svc = services.get(name, {})
         if not svc.get("read_only") or svc.get("cap_drop") != ["ALL"] \
                 or "no-new-privileges:true" not in svc.get("security_opt", []) or svc.get("privileged"):
@@ -338,12 +371,15 @@ for mode, files in (("proxy", ["compose.yaml"]), ("direct", ["compose.yaml", "co
     for name, user in (("api", None), ("caddy", "10002:10002")):
         if user and services.get(name, {}).get("user") != user:
             fail(f"{mode} mode: compose service {name} must run as {user}")
-    for name in ("api", "caddy"):
+    for name in ("api", "caddy", "geoip"):
         if services.get(name, {}).get("restart") != "unless-stopped":
             fail(f"{mode} mode: compose service {name} must restart unless-stopped")
     api_mounts = {m["target"]: m for m in services.get("api", {}).get("volumes", [])}
     if not api_mounts.get("/var/lib/agent-fileserver/credentials", {}).get("read_only"):
         fail(f"{mode} mode: the API must mount the key registry read-only")
+    database = api_mounts.get("/geoip", {})
+    if database.get("source") != "geoip" or not database.get("read_only"):
+        fail(f"{mode} mode: the API must mount the geoip volume read-only at /geoip")
     caddy_mounts = {m["target"]: m for m in services.get("caddy", {}).get("volumes", [])}
     if not caddy_mounts.get("/srv/public", {}).get("read_only") or "/var/lib/agent-fileserver" in caddy_mounts:
         fail(f"{mode} mode: Caddy must mount only public bytes, read-only")

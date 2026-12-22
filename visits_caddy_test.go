@@ -81,6 +81,52 @@ func TestCaddyVisits(t *testing.T) {
 	}
 }
 
+// Which address is looked up is decided by Caddy: a caller chooses neither it
+// nor the country.
+func TestCaddyVisitCountry(t *testing.T) {
+	binary := os.Getenv("FSERVER_TEST_CADDY_BIN")
+	if binary == "" {
+		t.Skip("set FSERVER_TEST_CADDY_BIN to the pinned Caddy binary")
+	}
+	// The test reaches Caddy from 127.0.0.1, the trusted frontend of proxy mode;
+	// its rightmost untrusted address is the visitor. Direct mode sees 127.0.0.1.
+	for mode, want := range map[string]string{"proxy": "FI", "direct": ""} {
+		t.Run(mode, func(t *testing.T) {
+			f := countryAPI(t, fixtureFile(t))
+			v := siteRelease(t, f, nil)
+			base := startVisitCaddy(t, binary, mode, f.a)
+			client := &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{DisableKeepAlives: true}}
+			visit := func(forwarded, want string) {
+				t.Helper()
+				r, err := http.NewRequest("GET", base+"/"+v.Token+"/", nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				r.Header.Set("User-Agent", visitUA)
+				r.Header.Set("Sec-Fetch-Dest", "document")
+				r.Header.Set("X-Fserver-Client-IP", "2001:db8::1") // EE
+				r.Header.Set("CF-IPCountry", "SE")
+				r.Header.Set("X-Forwarded-For", forwarded)
+				res, err := client.Do(r)
+				if err != nil {
+					t.Fatal(err)
+				}
+				_ = res.Body.Close()
+				if res.StatusCode != 200 {
+					t.Fatal(res.Status)
+				}
+				if got := newestCountry(t, f, v.Token); got != want {
+					t.Errorf("X-Forwarded-For %q: country %q, want %q", forwarded, got, want)
+				}
+			}
+			visit("203.0.113.9", want)
+			// A forged prefix, then the address the frontend appended.
+			visit("2001:db8::2, 203.0.113.9", want)
+			visit("203.0.113.9, 192.0.2.1", "")
+		})
+	}
+}
+
 func checkCaddyVisits(t *testing.T, binary, mode string) {
 	f := visitsAPI(t)
 	publish := func(extra map[string]any, paths ...string) string {

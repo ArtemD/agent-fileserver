@@ -806,6 +806,9 @@ func TestMCPDocumentation(t *testing.T) {
 		Expiry int `json:"default_expiry_days"`
 		Visits struct {
 			Recording bool `json:"recording"`
+			Country   struct {
+				Source string `json:"source"`
+			} `json:"country"`
 		} `json:"visits"`
 	}
 	if err := json.Unmarshal(mcpTool(t, f, "server_info", map[string]any{}, false), &info); err != nil {

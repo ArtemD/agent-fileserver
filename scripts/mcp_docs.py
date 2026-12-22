@@ -51,6 +51,7 @@ def check_defaults(root, info):
         "FSERVER_DEFAULT_EXPIRY_DAYS": info["default_expiry_days"],
         # Compose and the service spell booleans in lower case.
         "FSERVER_RECORD_VISITS": str(info["visits"]["recording"]).lower(),
+        "FSERVER_COUNTRY_SOURCE": info["visits"]["country"]["source"],
     }.items():
         # Both the API and Caddy receive the upload cap.
         count = 2 if key == "FSERVER_MAX_UPLOAD_BYTES" else 1

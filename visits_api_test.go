@@ -278,11 +278,11 @@ func TestVisitsRecordingOff(t *testing.T) {
 	openLink(f, "/"+v.Token+"/")
 	settle(t, f)
 	info := func() string { return string(mcpTool(t, f, "server_info", map[string]any{}, false)) }
-	if got := info(); !strings.Contains(got, `"visits":{"max_days":90,"max_visits":1000,"recording":true}`) {
+	if got := info(); !strings.Contains(got, `"visits":{"country":{"database_date":null,"database_old":false,"source":"header"},"max_days":90,"max_visits":1000,"recording":true}`) {
 		t.Fatal(got)
 	}
 	f = restartVisits(t, f, true)
-	if got := info(); !strings.Contains(got, `"visits":{"max_days":90,"max_visits":1000,"recording":false}`) {
+	if got := info(); !strings.Contains(got, `"visits":{"country":{"database_date":null,"database_old":false,"source":"header"},"max_days":90,"max_visits":1000,"recording":false}`) {
 		t.Fatal(got)
 	}
 	if openLink(f, "/"+v.Token+"/") != 204 {
