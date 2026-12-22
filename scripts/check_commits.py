@@ -17,7 +17,10 @@ REVS are `git log` revisions, e.g. `origin/main..HEAD`. A commit passes when:
 - docs stay in sync: a commit that changes code (including ui/ and skills/),
   deployment, scripts or CI also changes README.md, AGENTS.md, SECURITY.md or
   docs/, or says why not on its own line:
-  `Docs: unchanged, <reason>`.
+  `Docs: unchanged, <reason>`;
+- the publishing skill stays in sync: a commit that changes how the app works
+  (root .go files except tests, ui/, deploy/caddy/ or compose*.yaml) also changes
+  skills/, or says why not on its own line: `Skill: unchanged, <reason>`.
 Merge commits and GitHub bot commits (Dependabot) are exempt.
 
 --verify-issues also asks GitHub (via `gh api`, REST only) that each referenced
@@ -47,6 +50,8 @@ CODE = re.compile(r"^(?!.*_test\.go$)[^/]+\.go$|^(compose[^/]*\.yaml|Makefile|Do
                   r"|^(deploy|scripts|skills|ui|\.githooks|\.github)/")
 DOCS = re.compile(r"^(README|AGENTS|SECURITY)\.md$|^docs/")
 DOCS_WAIVER = re.compile(r"^Docs: unchanged, \S", re.M)
+PRODUCT = re.compile(r"^(?!.*_test\.go$)[^/]+\.go$|^compose[^/]*\.yaml$|^(ui|deploy/caddy)/")
+SKILL_WAIVER = re.compile(r"^Skill: unchanged, \S", re.M)
 SCISSORS = "# ------------------------ >8 ------------------------"
 
 
@@ -93,6 +98,14 @@ def docs_problems(files, message):
             and not DOCS_WAIVER.search(message):
         return ["changes code, deployment or CI but no docs: update README.md, AGENTS.md "
                 "or docs/ in the same commit, or add 'Docs: unchanged, <reason>'"]
+    return []
+
+
+def skill_problems(files, message):
+    if any(PRODUCT.search(f) for f in files) and not any(f.startswith("skills/") for f in files) \
+            and not SKILL_WAIVER.search(message):
+        return ["changes how the app works but not the publishing skill: update skills/publish-release/SKILL.md "
+                "in the same commit, or add 'Skill: unchanged, <reason>'"]
     return []
 
 
@@ -200,7 +213,8 @@ def check_message_file(path):
         return 0
     message = strip_comments(Path(path).read_text(encoding="utf-8"))
     problems, _ = message_problems(message)
-    problems += docs_problems(git("diff", "--cached", "--name-only").split("\n"), message)
+    files = git("diff", "--cached", "--name-only").split("\n")
+    problems += docs_problems(files, message) + skill_problems(files, message)
     problems += email_problems("author", ident_email("GIT_AUTHOR_IDENT"))
     problems += email_problems("committer", ident_email("GIT_COMMITTER_IDENT"))
     for p in problems:
@@ -222,7 +236,7 @@ def check_revisions(revs, verify):
         problems, issues = message_problems(message)
         problems += email_problems("author", author) + email_problems("committer", committer)
         files = git("diff-tree", "--no-commit-id", "--name-only", "-r", "--root", sha).split("\n")
-        problems += docs_problems(files, message)
+        problems += docs_problems(files, message) + skill_problems(files, message)
         if github:
             for number in dict.fromkeys(issues):
                 problems += github.problems(number)
@@ -230,7 +244,7 @@ def check_revisions(revs, verify):
             print(f"FAIL {sha[:8]} {message.splitlines()[0][:50]!r}: {p}")
         failed += bool(problems)
     print(f"{'FAIL' if failed else 'PASS'}: {checked - failed}/{checked} commits pass"
-          f" (issue link{' to a templated issue' if verify else ''}, message format, noreply emails, docs in sync)")
+          f" (issue link{' to a templated issue' if verify else ''}, message format, noreply emails, docs and skill in sync)")
     return 1 if failed else 0
 
 
@@ -311,6 +325,14 @@ def self_test():
     assert not docs_problems(["api_test.go", "tests/mcp_live.py"], good)
     assert not docs_problems(["api.go"], good + "Docs: unchanged, internal rename only\n")
     assert not message_problems(good + "Docs: unchanged, internal rename only\n")[0]
+    for path in ("mcp.go", "ui/upload.html", "deploy/caddy/routes.caddy", "compose.yaml"):
+        assert skill_problems([path, "docs/MCP.md"], good), path
+        assert not skill_problems([path, "skills/publish-release/SKILL.md"], good), path
+        assert not skill_problems([path], good + "Skill: unchanged, internal rename only\n"), path
+        assert skill_problems([path], good + "Skill: unchanged,\n"), path
+    for path in ("mcp_test.go", "tests/mcp_live.py", "docs/MCP.md", "scripts/mcp_docs.py", "go.mod", "Dockerfile"):
+        assert not skill_problems([path], good), path
+    assert not message_problems(good + "Skill: unchanged, internal rename only\n")[0]
     forms = templates()
     assert forms == {
         "bug.yml": ["Summary", "Impact", "Steps to reproduce", "Expected behaviour",

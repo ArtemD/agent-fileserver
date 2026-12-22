@@ -33,7 +33,14 @@ For a tool change, update the short summaries in `GUIDE`, then regenerate.
 The tables check exact tool membership, top-level argument names, types and
 required status, and the listed defaults. Review nested fields, conditional
 rules, examples, descriptions and other prose separately. A tool name in a
-test source is a reference, not proof of behaviour. Run
+test source is a reference, not proof of behaviour.
+
+The same script compares `skills/publish-release/SKILL.md` with the exported
+tools. It refuses a tool, or an argument of a tool the skill covers, that is
+neither named in the skill nor listed with a reason in `SKILL_OMITS`; a name with
+an underscore in the skill that is no tool, argument or result field; and an
+outdated `SKILL_OMITS` entry. It compares names, not meaning, so reread the skill
+for every change to how the app works. Run
 `python3 -B scripts/test_mcp_docs.py` to test drift, repeatability, prose
 preservation and malformed markers on temporary copies.
 
@@ -99,7 +106,9 @@ to a missing file.
 issue (`Fixes #N`/`Refs #N`), has a well-formed message and GitHub noreply emails,
 and changes docs whenever it changes code (including `ui/` and `skills/`),
 deployment, scripts or CI (or says
-`Docs: unchanged, <reason>`). With `--verify-issues` it also asks GitHub that each
+`Docs: unchanged, <reason>`). A commit that changes how the app works (root `.go`
+files except tests, `ui/`, `deploy/caddy/` or `compose*.yaml`) also changes the
+publishing skill in `skills/`, or says `Skill: unchanged, <reason>`. With `--verify-issues` it also asks GitHub that each
 issue exists, fills the required fields of the bug or change form and is not
 still labelled `idea`. It needs `gh` with REST access
 only: the repository comes from `GITHUB_REPOSITORY` or from

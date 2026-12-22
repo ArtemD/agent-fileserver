@@ -21,7 +21,8 @@ class DocumentationTests(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         self.root = Path(folder.name)
         (self.root / "docs").mkdir()
-        for path in ("README.md", "docs/MCP.md", "compose.yaml", ".env.example"):
+        (self.root / docs.SKILL).parent.mkdir(parents=True)
+        for path in ("README.md", "docs/MCP.md", "compose.yaml", ".env.example", docs.SKILL):
             shutil.copyfile(docs.ROOT / path, self.root / path)
         self.data = copy.deepcopy(self.contract)
 
@@ -65,6 +66,31 @@ class DocumentationTests(unittest.TestCase):
         for changed in (tools[1:], tools + [dict(tools[0], Name="new_tool")]):
             with self.assertRaisesRegex(ValueError, "GUIDE"):
                 docs.sync(self.root, dict(self.data, tools=changed))
+
+    def test_skill_drift(self):
+        def refused(message):
+            with self.assertRaisesRegex(ValueError, message):
+                docs.check_skill(self.root, self.data)
+
+        docs.check_skill(self.root, self.data)
+        tools = self.data["tools"]
+        tools.append({"Name": "new_tool", "InputSchema": {"properties": {}}})
+        refused("name `new_tool`")
+        self.data = copy.deepcopy(self.contract)
+        tool = next(t for t in self.data["tools"] if t["Name"] == "publish_files")
+        tool["InputSchema"]["properties"]["comments"] = {"type": "string"}
+        refused("name `comments`")
+        for gone, message in (("set_expiry", "`set_expiry` is no tool"), ("set_favicon", "remove `set_favicon`")):
+            self.data = copy.deepcopy(self.contract)
+            self.data["tools"] = [t for t in self.data["tools"] if t["Name"] != gone]
+            refused(message)
+        self.data = copy.deepcopy(self.contract)
+        path = self.root / docs.SKILL
+        original = path.read_text()
+        path.write_text(original + "\nUse `expire_in_days`.\n")
+        refused("`expire_in_days` is no tool")
+        path.write_text(original + "\nUse `reset_password`.\n")
+        refused("remove `reset_password`.*the skill names it")
 
     def test_unsupported_schema(self):
         for schema in ({}, {"properties": {"file": {"anyOf": []}}}):
