@@ -187,7 +187,9 @@
       list.sort(function (a, b) { return b.ts - a.ts; });
     }
     var rows = $("rows");
+    var focus = document.activeElement;   // re-adding the rows drops it
     rows.replaceChildren.apply(rows, list.map(function (e) { return e.tr; }));
+    if (rows.contains(focus)) { focus.focus(); }
     var empty = $("empty");
     if (entries.length === 0) { empty.textContent = "No releases yet."; }
     else if (list.length === 0) { empty.textContent = "No releases match the filter."; }
@@ -201,6 +203,7 @@
   function setBusy(e, on) { e.busy = on; fill(e); }
 
   function onOpen(e) {
+    if (e.err) { e.err = null; fill(e); }
     f.openLink(e.r.url).catch(function () {
       e.err = { error: "Could not open the link", hint: "Copy the link and open it in a browser." };
       fill(e);
@@ -268,11 +271,16 @@
     e.err = null;
     var token = e.r.token;
     setBusy(e, true);
+    // The busy button lost the focus; give it back unless it moved on.
+    function failed(err) {
+      e.err = err;
+      fill(e);
+      if (document.activeElement === document.body) { e.del.focus(); }
+    }
     f.call("delete_release", { token: token }).then(function (res) {
       e.busy = false;
       if (res.isError || !res.data || res.data.ok !== true) {
-        e.err = res.data && res.data.error ? res.data : { error: "Unexpected reply from the server", hint: "Refresh the list with list_releases and check the release." };
-        fill(e);
+        failed(res.data && res.data.error ? res.data : { error: "Unexpected reply from the server", hint: "Refresh the list with list_releases and check the release." });
         return;
       }
       adjust(e.r, null);
@@ -282,8 +290,7 @@
       f.updateContext("Deleted release " + token);
     }, function () {
       e.busy = false;
-      e.err = { error: "The request failed", hint: "Try again in a moment. Deleting is safe to repeat." };
-      fill(e);
+      failed({ error: "The request failed", hint: "Try again in a moment. Deleting is safe to repeat." });
     });
   }
 

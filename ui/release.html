@@ -86,6 +86,7 @@
           });
         } }, "Copy"),
         el("button", { type: "button", onclick: function () {
+          copied.textContent = "";
           fserver.openLink(v.url).catch(function () {
             copied.textContent = "The host did not open the link.";
             fserver.resize();

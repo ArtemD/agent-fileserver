@@ -207,7 +207,7 @@ var errorHints = map[string]string{
 		"Use the tickets you already have, or wait up to 30 minutes for them to expire.",
 	"could not create upload ticket":            hintServer,
 	"insufficient free disk space":              hintDisk,
-	"could not maintain private API state":      hintServer,
+	"could not maintain private API state":      hintServer + " For a ticket upload, call begin_upload again for a new ticket first.",
 	"could not stage upload":                    hintServer + hintNothingPublished,
 	"could not read staged upload":              hintServer + hintNothingPublished,
 	"could not stage archive":                   hintServer + hintNothingPublished,

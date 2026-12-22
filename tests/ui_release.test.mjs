@@ -168,6 +168,9 @@ await run("ui_release", {
           await btn(p, "Open").tap();
           await waitText(p, "The host did not open the link.");
           await expectPhoneFit(p, "refused Open, " + openLink);
+          await p.page.evaluate(() => { window.__openLink = ""; });
+          await btn(p, "Open").tap();
+          await p.frame.getByText("The host did not open the link.").waitFor({ state: "detached" });
         });
       }
     }
