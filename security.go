@@ -800,8 +800,9 @@ func (s *store) deleteReleaseConfirmed(token string, confirmation *releaseConfir
 	return m, s.deleteLocked(token)
 }
 
-// deleteExpired deletes the release only if it is still expired under the
-// lock, so a set_expiry or update that raced the sweeper wins.
+// deleteExpired deletes the release only if, under the lock, it is still
+// expired and still to be deleted, so a set_expiry or update that raced the
+// sweeper wins.
 func (s *store) deleteExpired(token string, now time.Time) (bool, error) {
 	unlock, err := s.lock()
 	if err != nil {
@@ -809,7 +810,7 @@ func (s *store) deleteExpired(token string, now time.Time) (bool, error) {
 	}
 	defer unlock()
 	m, err := s.activeManifest(token)
-	if err != nil || !m.expired(now) {
+	if err != nil || !m.sweepable(now) {
 		return false, err
 	}
 	return true, s.deleteLocked(token)

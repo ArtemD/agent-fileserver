@@ -13,7 +13,7 @@ own server over **remote MCP**, and get back a fresh, unguessable URL to share.
 - **MCP is the only management interface.** No web UI, no REST API, no upload form, no SSH publishing. In clients that support MCP Apps (Claude), tool results can also show an interactive panel in the chat; the panels are MCP resources, not pages the server hosts.
 - Publish a few files or **one ZIP/tar.gz for a whole website**, and **big files** ([default limits](#safety-and-limits)) through a one-time upload ticket that only the `begin_upload` MCP tool can mint.
 - Fresh unlisted URL per release; optional visitor password. Publish again with the release's `token` to update a page and keep its link.
-- Links **expire automatically** by default ([operator setting](#links-expire)); an agent can keep one longer with `set_expiry`.
+- Links **expire** by default ([operator setting](#links-expire)). The files are kept, so an agent can bring a link back with `set_expiry`.
 - List, inspect, download small releases, delete, and set/reset/remove passwords.
   Downloads finish building before reporting success. Cancelling an upload
   after sending may leave a published release; the panel offers **Try again**.
@@ -180,15 +180,15 @@ Just ask your agent, for example:
 
 | Tool | Purpose |
 |---|---|
-| `server_info` | Check identity, limits, default expiry and free disk space |
-| `list_releases` | List recent releases with totals and expiry; says when the list is incomplete |
+| `server_info` | Check identity, limits, expiry defaults and free disk space |
+| `list_releases` | List recent releases with totals, expiry and expired releases; says when the list is incomplete |
 | `release_info` | Inspect one release |
 | `list_visits` | See when and how often a release was opened |
 | `publish_files` | Publish a few UTF-8 or base64 files |
 | `publish_archive` | Unpack a base64 ZIP, tar or tar.gz on the server |
 | `begin_upload` | Get a one-time ticket and a curl command for a large file or archive |
 | `upload_from_computer` | Pick a local file in the chat panel; without MCP Apps use `begin_upload` |
-| `set_expiry` | Change when a release is deleted; 0 keeps it forever |
+| `set_expiry` | Change when a release expires (0: never) and whether it is then kept or deleted |
 | `download_release` | Download a small release as inline base64 |
 | `set_password` | Set a visitor password (username `viewer`) |
 | `reset_password` | Generate a new visitor password and return it once |
@@ -225,8 +225,8 @@ without a panel.
 
 | Panel | Shown for | What it does |
 |---|---|---|
-| Release card | `publish_files`, `publish_archive`, `release_info`, `set_expiry`, `set_password`, `remove_password` | The link with copy and open buttons, access, size, dates and expiry, with *Keep 30 days*, *1 year* and *forever* buttons where they would make the link last longer |
-| Releases dashboard | `list_releases` | Totals, a filter, sorting by newest, largest or expiring, and per release: open, copy, keep forever and delete (a second click or tap, after a short pause, confirms). On a phone each release is a card instead of a table row. It says when a damaged record leaves the list incomplete |
+| Release card | `publish_files`, `publish_archive`, `release_info`, `set_expiry`, `set_password`, `remove_password` | The link with copy and open buttons, access, size, dates and expiry, with *Keep 30 days*, *1 year* and *forever* buttons where they would make the link last longer. An expired release says whether its files are kept and has *Restore* buttons for 30 days, 1 year and forever |
+| Releases dashboard | `list_releases` | Totals, expired releases and their size, a filter, sorting by newest, largest or expiring, and per release: what happens at expiry, open, copy, keep forever (*Restore 30 days* once expired) and delete (a second click or tap, after a short pause, confirms). On a phone each release is a card instead of a table row. It says when a damaged record leaves the list incomplete |
 | Upload panel | `upload_from_computer` | You drop or pick a file; the panel checks its SHA-256, asks for a ticket, sends the bytes with a progress bar and shows the release |
 
 Ask *"let me upload a file from my computer"* to get the upload panel. A
@@ -259,7 +259,8 @@ The server records visits to each release, and your agent reads them with
 - **Likely bots** (link previews, scanners, command-line tools) are only counted,
   separately.
 - **Limits:** the last 1,000 visits of the past 90 days are listed, and the totals
-  keep counting. Deleting or expiring a release deletes its visit records.
+  keep counting. Deleting a release deletes its visit records. An expired release
+  that is kept also keeps them.
 
 The numbers are estimates. A reload counts again, some scanners look like a
 person, and browser and referrer are what the visitor's side sent, so they can be
@@ -364,15 +365,26 @@ More: [MCP reference](docs/MCP.md#update-a-release-in-place).
 
 ### Links expire
 
-A new release is **deleted automatically** after the [default lifetime](#safety-and-limits) unless you choose another expiry. The result shows
-`expires_at` and a `notice`, and the agent should tell you when the link will
-stop working. To keep a link longer, ask the agent to call `set_expiry` (days, or
-`0` for never) or to publish with `expires_in_days`. Updating a release keeps its
-expiry unless you change it; an expired one is only updated with a new
-`expires_in_days`. The operator sets the default with
-`FSERVER_DEFAULT_EXPIRY_DAYS` (`0` = new releases never expire). Releases
-published before this feature never expire. Details:
-[MCP reference](docs/MCP.md#expiry).
+After the [default lifetime](#safety-and-limits) a new release's link **stops
+working** and answers 404, unless you choose another expiry. **Nothing is
+deleted**: the server keeps the files, and `set_expiry` makes the same link work
+again with the same content and password. The result shows `expires_at`,
+`after_expiry` and a `notice`, and the agent should tell you when the link will
+stop working.
+
+- To keep a link longer, ask the agent to call `set_expiry` (days, or `0` for
+  never) or to publish with `expires_in_days`.
+- To have the files removed at expiry, ask for that: the agent passes
+  `after_expiry: "delete"`. This deletion is permanent. To delete now, ask for
+  `delete_release`.
+- Updating a release keeps its expiry and its choice unless you change them. An
+  expired one is only updated with a new `expires_in_days`.
+- Expired releases use disk space until someone deletes them.
+
+The operator sets the defaults for new releases with
+`FSERVER_DEFAULT_EXPIRY_DAYS` (`0` = never expire) and `FSERVER_AFTER_EXPIRY`
+(`keep` or `delete`). Releases published before expiry existed never expire.
+Details: [MCP reference](docs/MCP.md#expiry).
 
 ## Safety and limits
 
@@ -380,7 +392,8 @@ published before this feature never expire. Details:
 
 | Default | Value |
 |---|---|
-| New release expiry | 60 days |
+| New release expiry | 90 days |
+| Files after expiry | Kept |
 | Inline publishing | 100 MiB input, 100 MiB extracted, 5,000 objects |
 | Ticket upload | 1 GiB input, 1 GiB extracted, 50,000 objects |
 | Ticket lifetime | 30 minutes |
@@ -406,16 +419,18 @@ can contain at most 65,534 entries.
   and corrupt archives are rejected. This is not content-based secret scanning.
 - All releases on one hostname share a browser origin: only publish JavaScript
   you trust, and never reuse company production login cookies here.
-- Deleting a release, removing its password or replacing its content asks you
-  to confirm in Claude (and any client with MCP 2026-07-28 elicitation), so a
-  model cannot do it on its own. If the release changes while you decide, the
-  server asks you again. See [Confirmations](docs/MCP.md#confirmations).
+- Deleting a release, removing its password, replacing its content or choosing
+  deletion after expiry with `set_expiry` asks you to confirm in Claude (and any
+  client with MCP 2026-07-28 elicitation), so a model cannot do it on its own.
+  If the release changes while you decide, the server asks you again. See
+  [Confirmations](docs/MCP.md#confirmations).
 - [Front page and icon](#front-page-and-icon) changes need an admin key and
   always your confirmation. Confirmation protects people using an honest
   client; whoever holds a stolen admin key can bypass it, so keep admin keys
   few and separate.
-- Deletion, including automatic deletion at expiry, is permanent at the origin;
-  it can't recall downloads or caches.
+- Expiry ends the link but keeps the files, unless deletion was chosen. Deletion,
+  also at expiry, is permanent at the origin. Neither can recall downloads or
+  caches.
 - Upload tickets are 256-bit, single-use, expire at `expires_at`, work only on
   `PUT /_upload` and are revoked with the key that minted them. Management keys
   are refused there.

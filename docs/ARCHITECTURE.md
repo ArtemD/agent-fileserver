@@ -157,7 +157,8 @@ the token and `original_filename` (`/TOKEN/NAME` for a single file other than
 way. The `url` is still written to the manifest so that a downgrade to an older
 version has a link to show, but nothing reads it back.
 
-Releases expire (60 days by default, operator setting, 0 = never). Expiry fails
+Releases expire (90 days by default, operator setting, 0 = never). Expiry ends
+the link; it deletes files only if that was chosen. Expiry fails
 closed at the authorization check: every release request goes through
 `/_internal/authorize`, which answers 404 from the instant of `expires_at`,
 whether or not the sweeper has run. An update in place keeps the expiry, so it
@@ -165,12 +166,25 @@ is refused like a missing release unless it gives `expires_in_days`; this is
 checked before any prompt or upload and again under the publisher lock. Only an
 exact retry of a recorded update is let through, to be answered from its record.
 
-The sweeper only reclaims space. It runs inside the service at start and every 10 minutes, takes the publisher lock and
-re-checks the expiry before it deletes, so a `set_expiry` or update that raced
-it wins. Each deletion writes one `expire` audit line (token and status, no
-agent, no content). A manifest it cannot read gets one such line per sweep,
-with the token and a fixed `unreadable manifest` text; the release is left in
-place and the sweep goes on. `migrate-policies` stays strict.
+`after_expiry` is stored in the release manifest, only as `delete`. No value,
+and any other value, means keep, so damage or an older manifest never deletes.
+The server default (`FSERVER_AFTER_EXPIRY`, `keep`) is written into new releases
+only; an update or `set_expiry` keeps the release's choice unless it names one.
+Views add `after_expiry` and `expired` when they answer. Idempotency records do
+not store them, so an older version can still read the records.
+
+`set_expiry` on an expired release brings it back with the same content and
+access policy. It checks under the publisher lock that the policy can be read
+before it changes the date. Kept releases, and their visit records, stay on disk
+until `delete_release`.
+
+The sweeper only deletes releases that are expired and set to `delete`. It runs
+inside the service at start and every 10 minutes, takes the publisher lock and
+re-checks both the expiry and the choice before it deletes, so a `set_expiry` or
+update that raced it wins. Each deletion writes one `expire` audit line (token
+and status, no agent, no content). A manifest it cannot read gets one such line
+per sweep, with the token and a fixed `unreadable manifest` text; the release is
+left in place and the sweep goes on. `migrate-policies` stays strict.
 
 `list_releases` also goes past such a manifest, so one damaged record does not
 hide every account's releases, and adds `"incomplete": true`. The marker is
@@ -182,7 +196,9 @@ never of an idempotency record. A listing logs each damaged record it meets
 once per service run (`operation` `list`, status 500, the token and a fixed
 text), so a client that lists often cannot flood the log.
 Manifests without `expires_at` never expire, so an upgrade
-deletes nothing. Automatic deletion is as permanent as `delete_release`.
+deletes nothing. Deletion at expiry is as permanent as `delete_release`. A
+version older than this choice deletes every expired release; see the
+[rollback steps](INSTALL.md#upgrades).
 
 Refusals tell the caller what to fix without leaking server state. An `entry`
 echoed back is the caller's own archive member name, cut to 256 bytes and
@@ -320,7 +336,8 @@ A damaged one turns both settings off (404), refuses writes and logs one line.
 
 **Fail closed.** The front page release must belong to `owner`, be unexpired,
 have a readable policy and serve a page at its link. That is checked at the
-prompt, at the write and on every request; otherwise `/` is 404. A stored
+prompt, at the write and on every request; otherwise `/` is 404. An expired
+release that is kept is the front page again once `set_expiry` restores it. A stored
 external address is checked again too, so it cannot point at this server after a
 domain change. The redirect carries no visitor query.
 
@@ -345,9 +362,10 @@ records release links in request paths.
 
 ## Human confirmation
 
-`delete_release`, `remove_password` and updates in place cannot be undone or
-make a release public, and the domain settings change what every visitor gets.
-A model can be talked into calling these tools by content it reads. For a client that declares form elicitation on an MCP 2026-07-28
+`delete_release`, `remove_password`, updates in place and `set_expiry` choosing
+`after_expiry: "delete"` lose data or make a release public, and the domain
+settings change what every visitor gets. A model can be talked into calling
+these tools by content it reads. For a client that declares form elicitation on an MCP 2026-07-28
 request, the server asks the user through the client (`input_required` with an
 `elicitation/create` form) and runs the action only on an explicit acceptance.
 A tool argument could not do this, because the model writes the arguments.
@@ -361,7 +379,10 @@ HMAC-SHA256, under a random key made at start, over the caller's account and
 key ID, the tool and every typed argument that identifies the action, valid 10
 minutes. Each confirmed action also binds the release snapshot, including its
 active content revision and access policy. An update additionally binds the
-submitted content bytes or ticket digest. The publisher rechecks that snapshot
+submitted content bytes or ticket digest.
+`set_expiry` is asked about whenever it names `delete`, whatever the current
+choice, so no change in between can skip the question; `keep` and no choice are
+not. A new release published with `delete` is not asked about. The publisher rechecks that snapshot
 under its write lock before applying the approved action, including when a
 ticket's later `PUT /_upload` activates content. A tampered, expired, foreign or
 stale state triggers another prompt with current release details. If the
@@ -423,7 +444,7 @@ owns the records and all file access: it checks that the path is a document in
 the authorized content version, keeps a bounded cache and writes every 30 seconds
 and at shutdown. A full queue drops visits rather than delaying a page. A write
 waits while free space or inodes are below the publishing reserve. The worker
-never takes the publisher lock. Deleting or expiring a release tells it to remove
+never takes the publisher lock. Deleting a release, by hand or at expiry, tells it to remove
 the record after the release has left `public/`, and an hourly sweep removes
 anything that was missed. A file that fails validation is discarded and counting
 starts again; a read error leaves it in place.

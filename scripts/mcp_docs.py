@@ -13,15 +13,15 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 # Human-written summaries in task order, not fragments of the long SDK instructions.
 GUIDE = {
-    "server_info": "Check identity, limits, default expiry and free disk space",
-    "list_releases": "List recent releases with totals and expiry; says when the list is incomplete",
+    "server_info": "Check identity, limits, expiry defaults and free disk space",
+    "list_releases": "List recent releases with totals, expiry and expired releases; says when the list is incomplete",
     "release_info": "Inspect one release",
     "list_visits": "See when and how often a release was opened",
     "publish_files": "Publish a few UTF-8 or base64 files",
     "publish_archive": "Unpack a base64 ZIP, tar or tar.gz on the server",
     "begin_upload": "Get a one-time ticket and a curl command for a large file or archive",
     "upload_from_computer": "Pick a local file in the chat panel; without MCP Apps use `begin_upload`",
-    "set_expiry": "Change when a release is deleted; 0 keeps it forever",
+    "set_expiry": "Change when a release expires (0: never) and whether it is then kept or deleted",
     "download_release": "Download a small release as inline base64",
     "set_password": "Set a visitor password (username `viewer`)",
     "reset_password": "Generate a new visitor password and return it once",
@@ -51,6 +51,7 @@ def check_defaults(root, info):
         "FSERVER_MAX_EXTRACT_BYTES": upload["max_extract_bytes"],
         "FSERVER_MAX_ENTRIES": upload["max_entries"],
         "FSERVER_DEFAULT_EXPIRY_DAYS": info["default_expiry_days"],
+        "FSERVER_AFTER_EXPIRY": info["default_after_expiry"],
         # Compose and the service spell booleans in lower case.
         "FSERVER_RECORD_VISITS": str(info["visits"]["recording"]).lower(),
         "FSERVER_COUNTRY_SOURCE": info["visits"]["country"]["source"],
@@ -82,9 +83,11 @@ def limits(data):
     inline, upload = data["info"]["Limits"], data["info"]["Upload"]
     days = data["info"]["default_expiry_days"]
     expiry = f"{days} days" if days else "Never"
+    after = {"keep": "Kept", "delete": "Deleted"}[data["info"]["default_after_expiry"]]
     return f"""| Default | Value |
 |---|---|
 | New release expiry | {expiry} |
+| Files after expiry | {after} |
 | Inline publishing | {size(inline['max_upload_bytes'])} input, {size(inline['max_extract_bytes'])} extracted, {inline['max_entries']:,} objects |
 | Ticket upload | {size(upload['max_bytes'])} input, {size(upload['max_extract_bytes'])} extracted, {upload['max_entries']:,} objects |
 | Ticket lifetime | {duration(upload['ticket_seconds'])} |

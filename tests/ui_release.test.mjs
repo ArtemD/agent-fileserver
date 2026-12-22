@@ -126,7 +126,7 @@ await run("ui_release", {
     const cases = [
       ["never expires", null, []],
       ["invalid date", "not-a-date", ["Keep forever"]],
-      ["expired", at(-2 * DAY), all],
+      ["expired", at(-2 * DAY), ["Restore for 30 days", "Restore for 1 year", "Restore forever"]],
       ["20 days left", at(20 * DAY), all],
       ["just set to 30 days", at(30 * DAY), ["Keep 1 year", "Keep forever"]],
       ["45 days left", at(45 * DAY), ["Keep 1 year", "Keep forever"]],
@@ -138,7 +138,7 @@ await run("ui_release", {
         for (const [title, expires_at, want] of cases) {
           await p.toolResult(textResult(view({ label: title, expires_at })));
           await waitText(p, title);
-          const got = await p.frame.getByRole("button", { name: /^Keep/ }).allTextContents();
+          const got = await p.frame.getByRole("button", { name: /^(Keep|Restore)/ }).allTextContents();
           assert.deepEqual(got, want, title);
           await expectPhoneFit(p, title);
         }
@@ -187,6 +187,77 @@ await run("ui_release", {
     await p.frame.locator(".badge.danger", { hasText: "Expired" }).waitFor();
     assert.ok(!/\(in /.test(await text(p)));
   }),
+
+  "says whether the files stop working or are deleted, and offers Restore once expired": async () => {
+    const later = new Date(Date.now() + 20 * DAY + 3600000).toISOString();
+    const past = new Date(Date.now() - 2 * DAY).toISOString();
+    const restore = ["Restore for 30 days", "Restore for 1 year", "Restore forever"];
+    const keeps = ["Keep 1 year", "Keep forever"];
+    const gone = "The link no longer works.";
+    const cases = [
+      // title, view fields, expected line, expired badge, buttons
+      ["keeps", { after_expiry: "keep", expires_at: later }, "Stops working " + fmt(later) + " (in 21 days)", false, ["Keep 30 days", ...keeps]],
+      ["deletes", { after_expiry: "delete", expires_at: later }, "Deleted " + fmt(later) + " (in 21 days)", false, ["Keep 30 days", ...keeps]],
+      ["expired and kept", { after_expiry: "keep", expired: true, expires_at: past }, gone + " The files are kept.", true, restore],
+      ["expired, to be deleted", { after_expiry: "delete", expired: true, expires_at: past }, gone + " The release is about to be deleted.", true, restore],
+      ["expired, access unknown", { after_expiry: "keep", expired: true, expires_at: past, access: "unknown" }, gone + " The files are kept.", true, []],
+      // The server's answer wins over this browser's clock, both ways.
+      ["expired, clock behind", { after_expiry: "keep", expired: true, expires_at: later }, gone + " The files are kept.", true, restore],
+      ["live, clock ahead", { after_expiry: "keep", expires_at: past }, "Stops working " + fmt(past), false, ["Keep 30 days", ...keeps]],
+    ];
+    for (const phone of PHONES) {
+      await withPanel({ phone }, async (p) => {
+        for (const [title, over, line, expired, want] of cases) {
+          await p.toolResult(textResult(view({ label: title, ...over })));
+          await p.frame.getByText(title, { exact: true }).waitFor();
+          const t = await text(p);
+          assert.ok(t.includes(line), title + ": " + t);
+          assert.equal(await p.frame.locator(".badge.danger", { hasText: "Expired" }).count(), expired ? 1 : 0, title);
+          assert.equal(t.includes(gone), expired, title);
+          assert.ok(!/\(in -?0 days?\)/.test(t), title);
+          assert.deepEqual(await p.frame.getByRole("button", { name: /^(Keep|Restore)/ }).allTextContents(), want, title);
+          assert.equal(await p.frame.getByRole("button", { name: /delete/i }).count(), 0, "the card has no delete button");
+          await expectPhoneFit(p, title);
+        }
+      });
+    }
+  },
+
+  "Restore sends set_expiry with after_expiry keep and brings the release back": async () => {
+    for (const phone of PHONES) {
+      for (const [button, days] of [["Restore for 30 days", 30], ["Restore for 1 year", 365], ["Restore forever", 0]]) {
+        let release;
+        const gate = new Promise((r) => { release = r; });
+        const expires_at = days ? new Date(Date.now() + days * DAY).toISOString() : null;
+        await withPanel({ phone, onCall: async () => { await gate; return textResult(view({ after_expiry: "keep", expires_at })); } }, async (p) => {
+          await p.toolResult(textResult(view({ after_expiry: "keep", expired: true, expires_at: new Date(Date.now() - DAY).toISOString() })));
+          await btn(p, button).tap();
+          await p.frame.locator("button:disabled").first().waitFor();
+          await expectPhoneFit(p, "restoring");
+          release();
+          await waitText(p, "Saved");
+          assert.deepEqual(p.calls, [{ name: "set_expiry", args: { token: TOKEN, expires_in_days: days, after_expiry: "keep" } }]);
+          assert.equal(await p.frame.getByRole("button", { name: /^Restore/ }).count(), 0);
+          assert.ok(!(await text(p)).includes("Expired"));
+          await waitText(p, days ? "Stops working " + fmt(expires_at) : "Never expires");
+          await expectPhoneFit(p, "restored with " + button);
+        });
+      }
+    }
+  },
+
+  "a failed Restore keeps the release expired and shows the hint": async () => {
+    for (const phone of PHONES) {
+      await withPanel({ phone, onCall: () => textResult({ error: "rate limited", hint: "Wait a minute, then try again." }, true) }, async (p) => {
+        await p.toolResult(textResult(view({ after_expiry: "keep", expired: true, expires_at: new Date(Date.now() - DAY).toISOString() })));
+        await btn(p, "Restore forever").tap();
+        await waitText(p, "rate limited");
+        assert.equal(await btn(p, "Restore forever").isDisabled(), false);
+        assert.ok((await text(p)).includes("Expired"));
+        await expectPhoneFit(p, "failed restore");
+      });
+    }
+  },
 
   "foreign and javascript URLs are withheld": () => withPanel({}, async (p) => {
     for (const url of ["https://files.example.com.evil/x", "javascript:alert(1)", "https://files.example.com@evil.example/x", "http://files.example.com/x"]) {

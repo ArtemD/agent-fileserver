@@ -12,7 +12,7 @@ import (
 
 func TestUploadHintsNameEveryArgument(t *testing.T) {
 	for _, msg := range []string{"invalid begin_upload arguments", "invalid upload request"} {
-		for _, arg := range []string{"size", "sha256", "idempotency_key", "filename", "label", "password", "spa", "token", "expires_in_days"} {
+		for _, arg := range []string{"size", "sha256", "idempotency_key", "filename", "label", "password", "spa", "token", "expires_in_days", "after_expiry"} {
 			if !strings.Contains(errorHints[msg], arg) {
 				t.Errorf("%q hint omits %s", msg, arg)
 			}

@@ -56,9 +56,22 @@ func envCountrySource(name string) (string, error) {
 }
 
 // defaultExpiryDays is the release expiry when FSERVER_DEFAULT_EXPIRY_DAYS is unset.
-const defaultExpiryDays = 60
+const defaultExpiryDays = 90
 
-// envExpiryDays reads the default release expiry: unset is 60 days, 0 means
+// envAfterExpiry reads what happens to a new release's files after expiry:
+// unset keeps them. A mistyped value must not be read as either choice.
+func envAfterExpiry(name string) (string, error) {
+	raw := os.Getenv(name)
+	if raw == "" {
+		return defaultAfterExpiry, nil
+	}
+	if !validAfterExpiry(raw) {
+		return "", fmt.Errorf("%s must be keep or delete", name)
+	}
+	return raw, nil
+}
+
+// envExpiryDays reads the default release expiry: unset is 90 days, 0 means
 // new releases never expire by default.
 func envExpiryDays(name string) (int, error) {
 	raw := os.Getenv(name)
@@ -202,6 +215,9 @@ func runManagement(args []string, stdout, stderr io.Writer) error {
 		}
 		cfg.MaxEntries = int(entries)
 		if cfg.DefaultExpiryDays, err = envExpiryDays("FSERVER_DEFAULT_EXPIRY_DAYS"); err != nil {
+			return err
+		}
+		if cfg.DefaultAfterExpiry, err = envAfterExpiry("FSERVER_AFTER_EXPIRY"); err != nil {
 			return err
 		}
 		recordVisits, err := envSwitch("FSERVER_RECORD_VISITS")

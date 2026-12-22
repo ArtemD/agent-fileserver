@@ -32,7 +32,8 @@ cp .env.example .env    # then edit
 | `FSERVER_MAX_UPLOAD_BYTES` | Optional. Largest `begin_upload` upload in bytes. Also Caddy's body cap on `/_upload` |
 | `FSERVER_MAX_EXTRACT_BYTES` | Optional. Largest total unpacked size of an uploaded archive in bytes |
 | `FSERVER_MAX_ENTRIES` | Optional. Most files and directories in an uploaded archive (ZIP is limited to 65,534 anyway) |
-| `FSERVER_DEFAULT_EXPIRY_DAYS` | Optional. Days until a new release is deleted automatically; `0` means new releases never expire. Range 0 to 3650. An agent can override it per release with `expires_in_days` or `set_expiry`; `server_info` shows it as `default_expiry_days` |
+| `FSERVER_DEFAULT_EXPIRY_DAYS` | Optional. Days until a new release's link stops working; default `90`, `0` means new releases never expire. Range 0 to 3650. An agent can override it per release with `expires_in_days` or `set_expiry`; `server_info` shows it as `default_expiry_days` |
+| `FSERVER_AFTER_EXPIRY` | Optional. What happens to a new release's files after it expires: `keep` (default) or `delete` (removed permanently). Any other value stops the service from starting. An agent can override it per release with `after_expiry`; `server_info` shows it as `default_after_expiry`. See [Expiry](#expiry) |
 | `FSERVER_RECORD_VISITS` | Optional. `true` (default) records [visits](#visit-records) to releases; `false` records nothing new. Any other value stops the service at start. `server_info` shows it as `visits.recording` |
 | `FSERVER_COUNTRY_SOURCE` | Optional. Where the [country](#country) of a new visit comes from: `header` (default, Cloudflare's) or `dbip` (the local database). Any other value stops the service at start |
 | `COMPOSE_PROFILES` | Set to `geoip` to run the [country database](#country) updater |
@@ -213,11 +214,27 @@ Operator notes:
 
 ## Expiry
 
-New releases are deleted automatically after `FSERVER_DEFAULT_EXPIRY_DAYS` days
-(60 unless you change it). Visitors get 404 (a plain "Link not found" page) from the moment a release expires;
-a sweeper in the `api` service deletes the files at start and every 10 minutes.
-Deletion is permanent, so keep backups if you may need an expired release. Each
-deletion is one JSON line in the service log:
+A new release expires after `FSERVER_DEFAULT_EXPIRY_DAYS` days (90 unless you
+change it). Visitors get 404 (a plain "Link not found" page) from that moment.
+**The files stay on the server** unless the release is set to be deleted
+(`after_expiry`). `set_expiry` makes a kept release work again.
+
+`FSERVER_AFTER_EXPIRY` sets that choice for new releases: `keep` (default) or
+`delete`. Each release stores its own, so changing either setting affects only
+releases published afterwards. Run `docker compose up -d --wait` to apply a
+change (direct mode: with both `-f` files).
+
+**Disk space.** Kept releases use disk space until someone deletes them.
+`list_releases` shows their number and size as `expired_count` and
+`expired_bytes`, for one account. Ask an agent of that account to delete the ones
+you no longer need with `delete_release`. To list expired releases of all
+accounts on the server, see the command in
+[Upgrades](#upgrades), in the note on keeping expired releases.
+
+A sweeper in the `api` service deletes the expired releases that are set to
+`delete`, at start and every 10 minutes. Deletion is permanent, so keep backups
+if you may need such a release. Each deletion is one JSON line in the service
+log:
 
 ```sh
 docker compose logs api | grep '"operation":"expire"'
@@ -226,8 +243,7 @@ docker compose logs api | grep '"operation":"expire"'
 The line has `operation` `expire`, `status` 200 (or 500 when a deletion failed
 and will be retried), the `release` token and a `request_id`. A 500 line with
 `"error":"unreadable manifest"` names a release the sweeper skips; see
-[Damaged records](#damaged-records). Changing the setting affects only releases published afterwards; run
-`docker compose up -d --wait` to apply it.
+[Damaged records](#damaged-records).
 
 ## Front page and favicon
 
@@ -259,7 +275,8 @@ to be told about this, that is yours to do.
 **Turn it off:** set `FSERVER_RECORD_VISITS=false` in `.env` and run your
 `docker compose ... up -d --wait` command again (direct mode: with both `-f`
 files). Nothing new is recorded. Stored visits stay readable until they are 90
-days old or their release is deleted. `true` turns recording on again, and
+days old or their release is deleted (an expired release that is kept also keeps
+them). `true` turns recording on again, and
 `list_visits` reports the latest pause as `gap`.
 
 **Not the access log.** `logs/access.json` is Caddy's own log, with IP addresses
@@ -392,7 +409,7 @@ certificates.
 
 ```sh
 docker compose ps                         # health of the containers
-docker compose logs -f api                # MCP operations audit and expiry deletions (never secrets)
+docker compose logs -f api                # MCP operations audit and deletions at expiry (never secrets)
 docker compose logs geoip                 # country database checks, if enabled
 docker compose logs -f caddy              # Caddy's own errors, keys redacted
 sudo tail -F logs/access.json             # every request, keys redacted
@@ -437,6 +454,10 @@ Do every upgrade, by hand or by an agent, in this order:
    before anything stops or recreates the containers, including a step of an
    older note.
 3. **Back up** the data directory ([Backups and restore](#backups-and-restore)).
+   **If the installed version is older than 0.15.0, do not run the last command
+   there, `docker compose start api`:** older versions delete expired releases
+   when they start. Leave the service stopped until step 4. When you pass several
+   notes, one such backup serves them all; do not write over it.
 4. **Upgrade** to a tested release tag (not `main`). If the checkout refuses, for
    example because of local changes, stop there: the next command would only
    rebuild the old version.
@@ -464,7 +485,10 @@ Do every upgrade, by hand or by an agent, in this order:
 7. **Roll back** if something is wrong: `git checkout` the previous tag and run
    the same `docker compose ... up` command, with `--force-recreate` and, in
    direct mode, both `-f` files. Use that command on exe.dev too: the script in
-   an older tag may lack these safeguards. Read the 0.10.1 note first if you go back past it, and the 0.13.0 note if you enabled the country database. If a note says the new version changed data, restore
+   an older tag may lack these safeguards. **Read the 0.15.0 note first if you go
+   back past it: older versions delete expired releases.** Read the 0.10.1 note
+   first if you go back past it, and the 0.13.0 note if you enabled the country
+   database. If a note says the new version changed data, restore
    the step 3 backup as that note describes.
 
 `FSERVER_VERSION` is a build-time variable that stamps the version shown by
@@ -483,6 +507,100 @@ new domain from the first response; no migration runs and no manifest is
 rewritten. Links already handed out on the old domain keep working only while
 that hostname still reaches this server, so keep it pointed here (or redirect
 it) until those links have aged out.
+
+**Upgrading to the release with expired releases kept (0.15.0):** expiry now
+ends a link without deleting the files. No data is migrated, and keys and links
+do not change.
+
+What changes:
+
+- Existing releases keep their expiry dates and are **kept** after them. Releases
+  that the old version has already deleted stay deleted.
+- A new release is also kept by default, and expires after 90 days instead of 60.
+  If your `.env` sets `FSERVER_DEFAULT_EXPIRY_DAYS`, that value still applies.
+- Kept releases use disk space until someone deletes them.
+- Agents can choose per release with `after_expiry`. `set_expiry` choosing
+  `delete` asks the user to confirm.
+
+1. **If you want the old behaviour for new releases,** add these lines to `.env`
+   (either or both):
+
+   ```sh
+   FSERVER_AFTER_EXPIRY=delete       # remove the files at expiry
+   FSERVER_DEFAULT_EXPIRY_DAYS=60    # expire after 60 days
+   ```
+
+   They do not change existing releases.
+2. **Back up, and leave the old service stopped.** The old version permanently
+   deletes expired releases when it starts. Follow
+   [Backups and restore](#backups-and-restore), but **do not run its last
+   command**, `docker compose start api`.
+3. Upgrade as usual. The `up` command starts the new version directly. Releases
+   are unavailable from the stop until it finishes. If it fails, fix the cause
+   and run it again rather than starting the old version.
+4. Check: `server_info` shows the new `version`, `default_after_expiry` (`keep`,
+   or `delete` if you set it) and `default_expiry_days`; `release_info` of an
+   existing release shows `"after_expiry": "keep"`. `python3 tests/mcp_live.py`
+   expects the defaults: if you changed them, run it with
+   `FSERVER_TEST_DEFAULT_AFTER_EXPIRY=delete` and/or
+   `FSERVER_TEST_DEFAULT_EXPIRY_DAYS=60`.
+
+**Releases that must still be removed.** For an existing release, `set_expiry`
+with `after_expiry: "delete"` also sets a **new date counted from now**. On an
+expired release that reopens the link until that date. To remove an expired
+release, use `delete_release` instead.
+
+`list_releases` shows at most the newest 1,000 releases of one account. To list
+every release on the server that has an expiry date, earliest first, run this
+there. It only reads the manifests:
+
+```sh
+DATA=./data   # your FSERVER_DATA_DIR
+sudo python3 -I - "$DATA/manifests" <<'EOF'
+import json, pathlib, sys, time
+
+now = time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime())
+rows = []
+for path in sorted(pathlib.Path(sys.argv[1]).iterdir()):
+    if path.suffix != ".json":
+        continue
+    try:
+        m = json.loads(path.read_text())
+        at = m.get("expires_at")
+        if at:
+            state = "expired" if at[:19] <= now else "live"
+            after = "delete" if m.get("after_expiry") == "delete" else "keep"
+            rows.append((at, state, after, path.stem, m.get("owner") or "owner", json.dumps(m.get("label", ""))))
+    except (OSError, ValueError, TypeError, AttributeError) as error:
+        print(path.stem, "unreadable:", type(error).__name__)
+for row in sorted(rows):
+    print(*row)
+EOF
+```
+
+Each line is the expiry time (UTC), `expired` or `live`, `keep` or `delete`, the
+token, the account and the label. The token is part of the link, so keep the output private. An
+agent of that account can pass the token to `delete_release`.
+
+**Rolling back.** Every older version with expiry **permanently deletes all
+expired releases when it starts**, and later ones as they expire, whatever their
+`after_expiry`. It cannot keep the files and answer 404.
+
+1. Pause publishing and expiry changes by every account. Then run the command
+   above. The old version will delete **every** release it lists:
+   the expired ones at once, the live ones on their date. For each one you want to
+   keep on the server, call `set_expiry` in the new version with a later date, or
+   `0` for none. On an expired release this makes the link work again (a password
+   still applies), with `0` for good. The others survive only in the backup.
+2. Stop the service and run the command again: it must list only releases you
+   accept to lose on the server. Look into every `unreadable` line first
+   ([Damaged records](#damaged-records)).
+3. Take a backup as in step 2 above, under a new file name, and leave the service
+   stopped. Check that `sudo tar -tzf` lists the archive without an error, and
+   keep it offline.
+4. Check out the previous tag and run the `up` command. Do not restore expired
+   releases into the old version: it deletes them. An older version also forgets
+   `after_expiry` on a release it updates.
 
 **Upgrading to the release with a front page and admin keys (0.14.0):** nothing
 changes until you act. Existing keys become user keys, and `/` and
@@ -884,8 +1002,10 @@ sudo tar -xzOf ../OLDER-BACKUP.tgz "$(basename "$DATA")/manifests/$T.json" > "$O
 cat "$OLD"
 ```
 
-If `expires_at` is in the past, the service deletes the release for good soon
-after the next step: change it in `$OLD` first (`null` = never). Then:
+If `expires_at` is in the past and `after_expiry` is `delete`, the service deletes
+the release for good soon after the next step: change `expires_at` in `$OLD`
+first (`null` = never). A release without `"after_expiry":"delete"` is kept: its
+link answers 404 until an agent calls `set_expiry`. Then:
 
 ```sh
 docker compose stop api

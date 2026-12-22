@@ -111,8 +111,19 @@
     return row;
   }
 
+  // An expired release stops working in both cases; after_expiry says whether
+  // its files stay. An older server sends none, so nothing is claimed then.
   function expiry(v) {
     var row = el("div", { class: "row" });
+    if (fserver.isExpired(v)) {
+      var date = fserver.fmtDate(v.expires_at);
+      row.appendChild(el("span", { class: "badge danger" }, "Expired"));
+      if (date) { row.appendChild(el("span", { class: "muted" }, date)); }
+      var rest = v.after_expiry === "delete" ? " The release is about to be deleted."
+        : v.after_expiry === "keep" ? " The files are kept." : "";
+      row.appendChild(el("span", {}, "The link no longer works." + rest));
+      return row;
+    }
     if (!v.expires_at) {
       row.appendChild(el("span", {}, "Never expires"));
       return row;
@@ -120,18 +131,18 @@
     var days = fserver.daysLeft(v.expires_at);
     if (days === null) {
       row.appendChild(el("span", { class: "muted" }, "Expiry unknown"));
-    } else if (days <= 0) {
-      row.appendChild(el("span", { class: "badge danger" }, "Expired"));
-      row.appendChild(el("span", { class: "muted" }, fserver.fmtDate(v.expires_at)));
     } else {
-      row.appendChild(el("span", {}, "Expires " + fserver.fmtDate(v.expires_at) + " (in " + plural(days, "day", "days") + ")"));
+      var verb = v.after_expiry === "delete" ? "Deleted " : v.after_expiry === "keep" ? "Stops working " : "Expires ";
+      // No day count when this clock is past a date the server still serves.
+      var left = days > 0 ? " (in " + plural(days, "day", "days") + ")" : "";
+      row.appendChild(el("span", {}, verb + fserver.fmtDate(v.expires_at) + left));
       if (days <= 7) { row.appendChild(el("span", { class: "badge warn" }, "Expires soon")); }
     }
     return row;
   }
 
-  function keepButton(label, days) {
-    return el("button", { type: "button", disabled: busy, onclick: function () { keep(days); } }, label);
+  function keepButton(label, days, restore) {
+    return el("button", { type: "button", disabled: busy, onclick: function () { keep(days, restore); } }, label);
   }
 
   // wouldExtend says whether keeping for days would move the shown expiry later.
@@ -142,10 +153,16 @@
   }
 
   function keepRow(v) {
-    var row = el("div", { class: "row" },
-      wouldExtend(v, 30) ? keepButton("Keep 30 days", 30) : null,
-      wouldExtend(v, 365) ? keepButton("Keep 1 year", 365) : null,
-      v.expires_at ? keepButton("Keep forever", 0) : null);
+    // Reviving a link needs known access: the server refuses it otherwise.
+    var row = fserver.isExpired(v)
+      ? v.access === "unknown" ? el("div", { class: "row" }) : el("div", { class: "row" },
+        keepButton("Restore for 30 days", 30, true),
+        keepButton("Restore for 1 year", 365, true),
+        keepButton("Restore forever", 0, true))
+      : el("div", { class: "row" },
+        wouldExtend(v, 30) ? keepButton("Keep 30 days", 30) : null,
+        wouldExtend(v, 365) ? keepButton("Keep 1 year", 365) : null,
+        v.expires_at ? keepButton("Keep forever", 0) : null);
     if (note) {
       if (note.kind === "ok") {
         row.appendChild(el("span", { class: "status ok", role: "status" }, note.text));
@@ -172,14 +189,17 @@
     show([el.apply(null, ["div", { class: "card" }].concat(nodes))]);
   }
 
-  function keep(days) {
+  // Restoring names "keep", so a stale card cannot inherit a delete choice.
+  function keep(days, restore) {
     if (busy || !current) { return; }
     var token = current.token;
     busy = true;
     note = null;
     render(current);
     fserver.ready.then(function () {
-      return fserver.call("set_expiry", { token: token, expires_in_days: days });
+      var args = { token: token, expires_in_days: days };
+      if (restore) { args.after_expiry = "keep"; }
+      return fserver.call("set_expiry", args);
     }).then(function (res) {
       busy = false;
       var d = res.data;

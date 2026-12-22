@@ -263,6 +263,14 @@ func TestVisitsFollowTheRelease(t *testing.T) {
 	if err = f.a.s.writeManifest(m); err != nil {
 		t.Fatal(err)
 	}
+	// A kept release holds on to its visits after expiry.
+	if n, err := f.a.sweepExpired(time.Now()); n != 0 || err != nil || !exists(path(expired)) {
+		t.Fatal("kept release swept or visits lost:", n, err)
+	}
+	m.AfterExpiry = afterExpiryDelete
+	if err = f.a.s.writeManifest(m); err != nil {
+		t.Fatal(err)
+	}
 	if n, err := f.a.sweepExpired(time.Now()); n != 1 || err != nil {
 		t.Fatal("sweep:", n, err)
 	}

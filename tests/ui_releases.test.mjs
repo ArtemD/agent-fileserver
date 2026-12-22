@@ -40,6 +40,21 @@ const sample = () => [
   view(5, { label: "Echo", bytes: 700, created_at: iso(-7), expires_at: iso(-1) }),
 ];
 
+// expiryList is what a current server sends: after_expiry on every release,
+// expired only when true, and the expired totals. skew shifts the server's
+// clock from the browser's, in days.
+function expiryList(skew = 0, totals = {}) {
+  const at = (days) => iso(skew + days);
+  return listResult([
+    view(1, { after_expiry: "keep", expires_at: at(20) }),
+    view(2, { after_expiry: "delete", expires_at: at(3) }),
+    view(3, { after_expiry: "keep", expired: true, expires_at: at(-1), bytes: 700 }),
+    view(4, { after_expiry: "delete", expired: true, expires_at: at(-2), bytes: 900 }),
+    view(5, { after_expiry: "keep" }),
+  ], { expiring_within_7_days: 1, expired_count: 2, expired_bytes: 1600, ...totals });
+}
+const fmtBytes = (panel, n) => panel.frame.evaluate((x) => window.fserver.fmtBytes(x), n);
+
 // The confirm button ignores input for its first 500 ms.
 const armed = (panel) => panel.page.waitForTimeout(600);
 
@@ -292,8 +307,17 @@ await run("ui_releases", {
     await panel.frame.selectOption("#sort", "largest");
     assert.deepEqual(await names(panel), ["Bravo", "gamma-site", "Alpha", "Echo", "report.pdf"]);
     await panel.frame.selectOption("#sort", "expiring");
-    // Expired (-1d) first, then 1.5d, 3d, 20d, never last.
-    assert.deepEqual(await names(panel), ["Echo", "gamma-site", "report.pdf", "Bravo", "Alpha"]);
+    // 1.5d, 3d, 20d, then expired (-1d), never last.
+    assert.deepEqual(await names(panel), ["gamma-site", "report.pdf", "Bravo", "Echo", "Alpha"]);
+    // Kept releases that expired long ago never push the next to expire down.
+    await panel.toolResult(listResult([
+      view(1, { label: "never", after_expiry: "keep" }),
+      view(2, { label: "long gone", after_expiry: "keep", expired: true, expires_at: iso(-90) }),
+      view(3, { label: "just gone", after_expiry: "keep", expired: true, expires_at: iso(-1) }),
+      view(4, { label: "next", after_expiry: "keep", expires_at: iso(2) }),
+    ], { expired_count: 2, expired_bytes: 2005 }));
+    assert.deepEqual(await names(panel), ["next", "just gone", "long gone", "never"]);
+    await panel.toolResult(listResult(sample()));
     await panel.frame.selectOption("#sort", "newest");
     assert.deepEqual(await names(panel), ["report.pdf", "Bravo", "Alpha", "Echo", "gamma-site"]);
     await finish(panel);
@@ -526,6 +550,178 @@ await run("ui_releases", {
     await row.getByRole("button", { name: "Copied" }).waitFor();
     assert.deepEqual(await panel.frame.evaluate(() => window.__copied), [`${BASE}/${tok(1)}/`]);
     await finish(panel);
+  },
+
+  "expired releases: badge, what happens to the files, Restore and the header count": async () => {
+    for (const phone of PHONES) {
+      const panel = await openPanel("releases.html", { phone });
+      opened.push(panel);
+      await panel.toolResult(expiryList());
+      await panel.frame.waitForSelector("#rows tr");
+      const size = await fmtBytes(panel, 700 + 900);
+      assert.match(await head(panel), /· 1 expiring within 7 days · 2 expired \(/);
+      assert.ok((await head(panel)).endsWith("2 expired (" + size + ")"), await head(panel));
+      const cell = (n) => rowFor(panel, tok(n)).locator(".c-exp").textContent();
+      assert.equal(await cell(1), "20 daysstops working");
+      assert.equal(await cell(2), "3 daysthen deleted");
+      assert.equal(await cell(3), "Expiredfiles kept");
+      assert.equal(await cell(4), "Expiredabout to be deleted");
+      assert.equal(await cell(5), "Never");
+      for (const n of [3, 4]) {
+        assert.deepEqual(await rowFor(panel, tok(n)).locator("button").allTextContents(), ["Open", "Copy", "Restore 30 days", "Delete"]);
+      }
+      assert.deepEqual(await rowFor(panel, tok(1)).locator("button").allTextContents(), ["Open", "Copy", "Keep forever", "Delete"]);
+      await expectPhoneFit(panel, "list with expired releases");
+      await rowFor(panel, tok(3)).getByRole("button", { name: "Delete" }).tap();
+      await rowFor(panel, tok(3)).getByRole("button", { name: "Confirm delete" }).waitFor();
+      await expectPhoneFit(panel, "delete confirmation on an expired release");
+      await finish(panel);
+    }
+  },
+
+  "the expiring total follows the server's count, not this browser's clock": async () => {
+    // Release 2 is the one the server counted; release 1 has 20 days left.
+    for (const phone of PHONES) {
+      for (const skew of [-400, 400]) {
+        const panel = await openPanel("releases.html", { phone, onCall: () => textResult({ ok: true }) });
+        opened.push(panel);
+        await panel.toolResult(expiryList(skew));
+        await panel.frame.waitForSelector("#rows tr");
+        for (const [n, expiring] of [[1, 1], [2, 0]]) {
+          const row = rowFor(panel, tok(n));
+          await row.getByRole("button", { name: "Delete" }).tap();
+          await armed(panel);
+          await row.getByRole("button", { name: "Confirm delete" }).tap();
+          await row.waitFor({ state: "detached" });
+          assert.ok((await head(panel)).includes(expiring + " expiring within 7 days"), `skew ${skew}, after deleting ${n}`);
+        }
+        await expectPhoneFit(panel, "after deleting live releases");
+        await finish(panel);
+      }
+    }
+  },
+
+  "restore and delete keep the totals right, with truncated lists and any clock": async () => {
+    // Server totals include releases beyond the listed ones. The browser's
+    // clock is years ahead or behind: expired still comes from the server.
+    for (const phone of PHONES) {
+      for (const skew of [-400, 400]) {
+        const panel = await openPanel("releases.html", {
+          phone,
+          onCall: (name, args) => name === "delete_release" ? textResult({ ok: true })
+            : textResult(view(3, { after_expiry: "keep", bytes: 700, expires_at: iso(skew + 30) })),
+        });
+        opened.push(panel);
+        await panel.toolResult(expiryList(skew, { count: 2000, total_bytes: 100000, truncated: true,
+          expiring_within_7_days: 40, expired_count: 10, expired_bytes: 50000 }));
+        await panel.frame.waitForSelector("#rows tr");
+        const header = async (count, bytes, expiring, expired, expiredBytes) => {
+          const want = `${count} releases · ${await fmtBytes(panel, bytes)} in total · ${expiring} expiring within 7 days · ${expired} expired (${await fmtBytes(panel, expiredBytes)})`;
+          assert.equal(await head(panel), want, "clock skew " + skew);
+        };
+        await header(2000, 100000, 40, 10, 50000);
+        assert.match(await rowFor(panel, tok(3)).textContent(), /Expired/);
+        assert.doesNotMatch(await rowFor(panel, tok(1)).textContent(), /Expired/);
+        await rowFor(panel, tok(3)).getByRole("button", { name: "Restore 30 days" }).tap();
+        await rowFor(panel, tok(3)).getByRole("button", { name: "Keep forever" }).waitFor();
+        assert.deepEqual(panel.calls, [{ name: "set_expiry", args: { token: tok(3), expires_in_days: 30, after_expiry: "keep" } }]);
+        assert.doesNotMatch(await rowFor(panel, tok(3)).textContent(), /Expired/);
+        await header(2000, 100000, 40, 9, 49300);
+        await expectPhoneFit(panel, "after restore");
+        const row = rowFor(panel, tok(4));
+        await row.getByRole("button", { name: "Delete" }).tap();
+        await armed(panel);
+        await row.getByRole("button", { name: "Confirm delete" }).tap();
+        await row.waitFor({ state: "detached" });
+        await header(1999, 99100, 40, 8, 48400);
+        await expectPhoneFit(panel, "after deleting an expired release");
+        await finish(panel);
+      }
+    }
+  },
+
+  "one expired and one expiring release: only the expiring one lowers the expiring count": async () => {
+    for (const phone of PHONES) {
+      for (const action of ["restore", "delete"]) {
+        const panel = await openPanel("releases.html", {
+          phone,
+          onCall: (name) => textResult(name === "delete_release" ? { ok: true } : view(1, { after_expiry: "keep", expires_at: iso(30) })),
+        });
+        opened.push(panel);
+        await panel.toolResult(listResult([
+          view(1, { after_expiry: "delete", expired: true, expires_at: iso(-1) }),
+          view(2, { after_expiry: "keep", expires_at: iso(2) }),
+        ], { expiring_within_7_days: 1, expired_count: 1, expired_bytes: 1001 }));
+        const remove = async (n) => {
+          const row = rowFor(panel, tok(n));
+          await row.getByRole("button", { name: "Delete" }).tap();
+          await armed(panel);
+          await row.getByRole("button", { name: "Confirm delete" }).tap();
+          await row.waitFor({ state: "detached" });
+        };
+        assert.match(await head(panel), /· 1 expiring within 7 days · 1 expired \(/);
+        if (action === "restore") {
+          await rowFor(panel, tok(1)).getByRole("button", { name: "Restore 30 days" }).tap();
+          await rowFor(panel, tok(1)).getByRole("button", { name: "Keep forever" }).waitFor();
+        } else {
+          await remove(1);
+        }
+        assert.match(await head(panel), /· 1 expiring within 7 days$/, action);
+        await expectPhoneFit(panel, "expired row " + action + "d");
+        await remove(2);
+        assert.match(await head(panel), /· 0 expiring within 7 days$/, action);
+        await finish(panel);
+      }
+    }
+  },
+
+  "an expired release with unknown access offers only Delete": async () => {
+    for (const phone of PHONES) {
+      const unknown = view(1, { access: "unknown", after_expiry: "keep", expired: true, expires_at: iso(-1) });
+      delete unknown.protected;
+      const panel = await openPanel("releases.html", { phone });
+      opened.push(panel);
+      await panel.toolResult(listResult([unknown], { expiring_within_7_days: 0, expired_count: 1, expired_bytes: 1001 }));
+      const row = rowFor(panel, tok(1));
+      assert.match(await row.textContent(), /Expired/);
+      assert.deepEqual(await row.locator("button").allTextContents(), ["Delete"]);
+      await expectPhoneFit(panel, "expired with unknown access");
+      await finish(panel);
+    }
+  },
+
+  "a failed restore leaves the row expired and the totals alone": async () => {
+    for (const phone of PHONES) {
+      const panel = await openPanel("releases.html", { phone, onCall: () => textResult({ error: "rate limited", hint: "Wait a minute, then try again." }, true) });
+      opened.push(panel);
+      await panel.toolResult(expiryList());
+      const before = await head(panel);
+      const row = rowFor(panel, tok(3));
+      await row.getByRole("button", { name: "Restore 30 days" }).tap();
+      await row.locator(".rowerr").waitFor();
+      assert.equal(await head(panel), before);
+      assert.equal(await row.getByRole("button", { name: "Restore 30 days" }).isDisabled(), false);
+      await expectPhoneFit(panel, "failed restore");
+      await finish(panel);
+    }
+  },
+
+  "the expired count leaves the header when the last expired release goes": async () => {
+    for (const phone of PHONES) {
+      const panel = await openPanel("releases.html", { phone, onCall: () => textResult({ ok: true }) });
+      opened.push(panel);
+      await panel.toolResult(listResult([view(1, { after_expiry: "keep", expired: true, expires_at: iso(-1) })],
+        { expiring_within_7_days: 0, expired_count: 1, expired_bytes: 1001 }));
+      assert.match(await head(panel), /1 expired \(/);
+      const row = rowFor(panel, tok(1));
+      await row.getByRole("button", { name: "Delete" }).tap();
+      await armed(panel);
+      await row.getByRole("button", { name: "Confirm delete" }).tap();
+      await row.waitFor({ state: "detached" });
+      assert.equal(await head(panel), "0 releases · 0 B in total · 0 expiring within 7 days");
+      await expectPhoneFit(panel, "nothing left");
+      await finish(panel);
+    }
   },
 
   "label with HTML renders as text": async () => {

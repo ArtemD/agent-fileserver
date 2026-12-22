@@ -20,7 +20,7 @@ function makeFile(name, bytes) {
 }
 
 // setup opens the panel with a mock begin_upload and a mock PUT endpoint.
-async function setup({ begin, put, max = MAX, options, phone = 0, openLink } = {}) {
+async function setup({ begin, put, max = MAX, options, phone = 0, openLink, shown } = {}) {
   const begins = [];
   let n = 0;
   const panel = await openPanel("upload.html", {
@@ -56,7 +56,7 @@ async function setup({ begin, put, max = MAX, options, phone = 0, openLink } = {
     return route.fulfill({ status: r.status, headers: { ...cors, "Content-Type": "application/json" }, body: JSON.stringify(r.json) });
   });
   if (options !== null) await panel.toolInput(options || {});
-  await panel.toolResult(textResult({ status: "upload panel shown", max_bytes: max }));
+  await panel.toolResult(textResult({ status: "upload panel shown", max_bytes: max, ...shown }));
   await panel.frame.waitForSelector("#drop");
   // Record every body handed to XMLHttpRequest.send (File name, size, bytes).
   await panel.frame.evaluate(() => {
@@ -218,6 +218,42 @@ const tests = {
     assert.ok(!("password" in t.begins[0].args) && !("label" in t.begins[0].args) && !("token" in t.begins[0].args));
     assert.ok(!("spa" in t.begins[0].args) && !("expires_in_days" in t.begins[0].args), "absent options are omitted");
     await finish(t);
+  },
+
+  "after_expiry is sent only when the caller set it, and delete is announced before upload": async () => {
+    const badge = "Deleted when it expires";
+    const cases = [
+      // tool input, panel result fields, badge expected, argument expected
+      [{}, { after_expiry: "keep", default_after_expiry: "keep" }, false, undefined],
+      [{}, { after_expiry: "delete", default_after_expiry: "delete" }, true, undefined],
+      [{ expires_in_days: 0 }, { after_expiry: "delete", default_after_expiry: "delete" }, false, undefined],
+      [{ token: TOKEN22 }, { after_expiry: "delete", default_after_expiry: "keep" }, true, undefined],
+      [{ after_expiry: "delete" }, { after_expiry: "delete", default_after_expiry: "keep" }, true, "delete"],
+      [{ after_expiry: "keep" }, { after_expiry: "keep", default_after_expiry: "delete" }, false, "keep"],
+      [{ after_expiry: "delete" }, {}, true, "delete"],
+    ];
+    for (const phone of PHONES) {
+      for (const [options, shown, warned, arg] of cases) {
+        const name = JSON.stringify(options) + " " + JSON.stringify(shown);
+        const t = await setup({ phone, options, shown });
+        const f = t.panel.frame;
+        const badges = () => f.locator(".badge", { hasText: badge }).count();
+        assert.equal(await badges(), warned ? 1 : 0, "pick: " + name);
+        await expectPhoneFit(t.panel, "pick " + name);
+        await pick(t, makeFile("site.zip", zipBytes));
+        const go = options.token ? updateBtn(f) : publishBtn(f);
+        await go.waitFor();
+        assert.equal(await badges(), warned ? 1 : 0, "ready: " + name);
+        assert.equal(t.begins.length, 0, "announced before anything is sent");
+        await expectPhoneFit(t.panel, "ready " + name);
+        await go.tap();
+        await f.locator("#result").waitFor();
+        assert.equal(t.begins[0].args.after_expiry, arg, name);
+        assert.equal("after_expiry" in t.begins[0].args, arg !== undefined, name);
+        await expectPhoneFit(t.panel, "done " + name);
+        await finish(t);
+      }
+    }
   },
 
   "a .pdf always sends filename and offers no checkbox": async () => {

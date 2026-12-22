@@ -89,7 +89,8 @@ const (
 		"Remove unused files, split the site, or use begin_upload for content over the inline limits."
 	hintDisk = "The server is low on free disk space or inodes (server_info shows the disk block: available_bytes, " +
 		"largest_file_upload_bytes and largest_archive_upload_bytes say what fits now). " +
-		"Your request is fine. Delete releases you no longer need with delete_release, or ask the server owner to free space, then retry."
+		"Your request is fine. Ask the server owner to free space, or ask the user which releases to delete with delete_release " +
+		"(list_releases shows expired_bytes; never delete without being asked), then retry."
 	hintTimeout = "The request ran longer than request_timeout_seconds (server_info) or the client disconnected. " +
 		"Call list_releases to check; if nothing was published, retry with the same idempotency_key and bytes, " +
 		"or use begin_upload for large content." + hintIncomplete
@@ -126,21 +127,24 @@ var errorHints = map[string]string{
 	"could not prepare confirmed publish": "The server could not prepare the release. Nothing was published, so retrying with the same " +
 		"idempotency_key and bytes is safe (for a ticket upload, call begin_upload again first). Quote request_id if it keeps failing.",
 	"release not found": "No active release of your account has this token (it may have been deleted or have expired). Call list_releases for current tokens. " +
-		"An expired release that is still listed can be revived: update it with expires_in_days, or call set_expiry. " +
+		"An expired release that is still listed (expired: true) can be revived: call set_expiry, or update it with expires_in_days. " +
 		"A deleted release cannot be restored, so publish it again, without token, if you still need it. Nothing was changed." + hintIncomplete,
 	"invalid release token": "token must be the 22-character token of an existing release, as list_releases shows it. " +
 		"Leave token out to publish a new release. Nothing was published.",
-	"expires_in_days must be an integer from 0 to 3650": "Pass expires_in_days as a whole number of days from now: 1 to 3650 to have the release " +
-		"deleted automatically, or 0 to keep it forever. Leave it out for the server default (default_expiry_days in server_info) " +
+	"expires_in_days must be an integer from 0 to 3650": "Pass expires_in_days as a whole number of days from now: 1 to 3650 to have the link " +
+		"expire then, or 0 to keep it forever. Leave it out for the server default (default_expiry_days in server_info) " +
 		"or, on an update, to keep the current expiry. Nothing was changed.",
-	"invalid upload_from_computer arguments": "upload_from_computer takes only optional label, spa, password, token and expires_in_days, " +
+	"after_expiry must be keep or delete": "Pass after_expiry as keep or delete, or leave it out for the server default (default_after_expiry in server_info) " +
+		"or, on an update or set_expiry, to keep the current choice. Choose delete only when the user explicitly asks. Nothing was changed.",
+	"invalid upload_from_computer arguments": "upload_from_computer takes only optional label, spa, password, token, expires_in_days and after_expiry, " +
 		"with the same rules as begin_upload. Nothing was changed.",
-	"invalid set_expiry arguments": "set_expiry takes exactly token (from list_releases) and expires_in_days (0 to 3650, 0 = never expire). Nothing was changed.",
+	"invalid set_expiry arguments": "set_expiry takes token (from list_releases), expires_in_days (0 to 3650, 0 = never expire) and optionally after_expiry (keep or delete). Nothing was changed.",
 	"invalid list_visits arguments": "list_visits takes token (from list_releases) and optionally limit, a whole number from 1 to 1000 " +
 		"(default 50). Nothing was changed.",
 	"could not read visit records": "The server cannot use this release's visit records; the release and its link work as before. " +
 		"Retry once; if it happens again, tell the server owner, quoting request_id.",
-	"could not update release expiry":  hintServer + " Call release_info to see the current expires_at.",
+	"could not update release expiry": "The server could not confirm the change, but it may already apply, including deletion after expiry. " +
+		"Call release_info and compare expires_at and after_expiry before you repeat set_expiry. Quote request_id if it keeps failing.",
 	"method not allowed":               "The HTTP method does not fit this endpoint (see the Allow header). Use the MCP tools, which choose the method for you.",
 	"origin not allowed":               "Browser requests from other websites are refused. Call this endpoint from an MCP client or curl, without an Origin header.",
 	"too many authentication failures": "Too many invalid keys or tickets from this client in the last minute. Wait 60 seconds (Retry-After) and retry once with a valid credential; do not retry in a loop.",
@@ -194,9 +198,9 @@ var errorHints = map[string]string{
 		"or a publish result; set_password also takes password. Unknown or misspelled fields are rejected.",
 	"this tool takes no arguments": "Call this tool with an empty arguments object: {}.",
 	"invalid begin_upload arguments": "Check names and types against the schema: size (integer bytes), sha256 (64 lowercase hex), idempotency_key, " +
-		"and optional filename, label, password, spa, token, expires_in_days. Unknown or misspelled fields are rejected.",
+		"and optional filename, label, password, spa, token, expires_in_days, after_expiry. Unknown or misspelled fields are rejected.",
 	"invalid upload request": "begin_upload takes size, sha256 and idempotency_key, plus optional filename, label, password, spa, " +
-		"token and expires_in_days. Check names and JSON types; unknown fields are rejected.",
+		"token, expires_in_days and after_expiry. Check names and JSON types; unknown fields are rejected.",
 	"invalid publish arguments; supply a URL-safe idempotency_key of 16..128 characters": hintKey + " " + hintLabel +
 		" Unknown or misspelled fields are rejected.",
 	"invalid metadata or viewer password":                            "label must be at most 200 characters and password at most 72 bytes. " + hintPassword,
@@ -300,7 +304,8 @@ var errorHints = map[string]string{
 	// Releases and downloads.
 	"could not list releases": hintServer,
 	"could not read release policy": "The server cannot read this release's access policy: access is unknown and visitors are refused, " +
-		"so it is not public. A set_expiry may still have been applied. Tell the server owner, quoting request_id. " +
+		"so it is not public. set_expiry does not change an expired release then; on any other it may still have been applied. " +
+		"Tell the server owner, quoting request_id. " +
 		"If the user asks, set_password can usually write a new policy, and delete_release removes the release.",
 	"could not delete release":   hintServer + " Call release_info to see whether the release still exists.",
 	"invalid stored release":     hintServer,

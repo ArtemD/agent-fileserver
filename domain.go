@@ -431,7 +431,12 @@ func frontNotice(m manifest, protected bool) string {
 		notes = append(notes, "The release has a visitor password, which visitors of the front page must enter.")
 	}
 	if m.ExpiresAt != nil {
-		notes = append(notes, "The release is deleted automatically at "+m.ExpiresAt.UTC().Format(time.RFC3339)+"; / then answers Not Found.")
+		at := m.ExpiresAt.UTC().Format(time.RFC3339)
+		if m.afterExpiry() == afterExpiryDelete {
+			notes = append(notes, "The release is deleted automatically at "+at+"; / then answers Not Found.")
+		} else {
+			notes = append(notes, "The release expires at "+at+"; / then answers Not Found until set_expiry makes it work again.")
+		}
 	}
 	return strings.Join(notes, " ")
 }

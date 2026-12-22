@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
@@ -34,9 +35,12 @@ type manifest struct {
 	OriginalFilename string    `json:"original_filename,omitempty"`
 	// UpdatedAt is set when the content was replaced in place (same token).
 	UpdatedAt *time.Time `json:"updated_at,omitempty"`
-	// ExpiresAt is when the expiry sweeper deletes the release; null never.
-	// Releases from before expiry existed have no field and never expire.
+	// ExpiresAt is when the link stops working; null never. Releases from
+	// before expiry existed have no field and never expire.
 	ExpiresAt *time.Time `json:"expires_at"`
+	// AfterExpiry is "delete" when someone chose to have the files deleted at
+	// expiry. Keep is stored as no value, and every other value means keep too.
+	AfterExpiry string `json:"after_expiry,omitempty"`
 	// Owner is the account that published the release, empty for the default
 	// account (and every release from before accounts existed). Only keys of
 	// that account can see or manage it. Never part of a release view.
@@ -52,11 +56,49 @@ func (m manifest) account() string { return accountOf(m.Owner) }
 // errNotActive marks a token without an active release.
 var errNotActive = errors.New("is not active")
 
+// errPolicyUnreadable refuses to revive a release whose access is unknown.
+var errPolicyUnreadable = errors.New("access policy cannot be read")
+
 // errNotOwner refuses an in-place update of another account's release.
 var errNotOwner = errors.New("release belongs to another account")
 
+// The choices of after_expiry: what happens to the files once a release has
+// expired. Keep is the default wherever nothing says otherwise.
+const (
+	afterExpiryKeep    = "keep"
+	afterExpiryDelete  = "delete"
+	defaultAfterExpiry = afterExpiryKeep
+)
+
+func validAfterExpiry(choice string) bool {
+	return choice == afterExpiryKeep || choice == afterExpiryDelete
+}
+
+// storedAfterExpiry is the manifest form of a choice. Only the exact value
+// "delete" deletes, so damage or a value from another version keeps.
+func storedAfterExpiry(choice string) string {
+	if choice == afterExpiryDelete {
+		return afterExpiryDelete
+	}
+	return ""
+}
+
+// afterExpiry is the choice as views and prompts name it.
+func (m manifest) afterExpiry() string {
+	if m.AfterExpiry == afterExpiryDelete {
+		return afterExpiryDelete
+	}
+	return afterExpiryKeep
+}
+
+// sweepable reports whether the sweeper may delete the release: it has expired
+// and someone chose deletion.
+func (m manifest) sweepable(now time.Time) bool {
+	return m.expired(now) && m.afterExpiry() == afterExpiryDelete
+}
+
 // expired reports whether the release is past its expiry at now. Visitors are
-// refused from that instant, before the sweeper deletes it.
+// refused from that instant, whether or not its files are kept.
 func (m manifest) expired(now time.Time) bool {
 	return m.ExpiresAt != nil && !now.Before(*m.ExpiresAt)
 }
@@ -64,6 +106,9 @@ func (m manifest) expired(now time.Time) bool {
 type store struct {
 	root, public, staging, manifests, trash, policies, baseURL string
 	syncDir                                                    func(string) error // replaced in tests
+	// expiryUnsynced: see syncManifests. The store lock orders its writers, but
+	// that is a file lock, which Go does not count as synchronisation.
+	expiryUnsynced atomic.Bool
 }
 
 func newStore(root, base string) (*store, error) {
@@ -414,15 +459,17 @@ func (s *store) publishWithPolicyContext(ctx context.Context, source, label stri
 
 // releaseOptions describe one publish. With Replace set, the content of that
 // existing release is replaced: its token and root URL stay the same,
-// a nil Policy keeps its access policy, an empty Label keeps its label and
-// KeepExpiry keeps its expires_at.
+// a nil Policy keeps its access policy, an empty Label keeps its label,
+// KeepExpiry keeps its expires_at and a nil AfterExpiry keeps its choice.
 type releaseOptions struct {
 	Label      string
 	SPA        bool
 	Policy     *accessPolicy
 	ExpiresAt  *time.Time
 	KeepExpiry bool
-	Replace    string
+	// AfterExpiry is the choice to store; nil on a new release means keep.
+	AfterExpiry *string
+	Replace     string
 	// Confirmation is checked while holding the release lock before an
 	// in-place replacement changes the active release.
 	Confirmation *releaseConfirmation
@@ -559,6 +606,9 @@ func (s *store) activateLocked(ctx context.Context, r *stagedRelease, o releaseO
 	m.SourceBasename = r.name
 	m.SPA = o.SPA
 	m.ExpiresAt = o.ExpiresAt
+	if o.AfterExpiry != nil {
+		m.AfterExpiry = storedAfterExpiry(*o.AfterExpiry)
+	}
 	m.Owner = storedAccount(accountOf(o.Owner))
 	if r.single {
 		m.OriginalFilename = r.name
@@ -648,14 +698,27 @@ func (s *store) replaceLocked(ctx context.Context, r *stagedRelease, o releaseOp
 	if o.Label != "" {
 		m.Label = o.Label
 	}
-	// Keeping the expiry of an expired release would publish to a dead link.
-	if o.KeepExpiry && old.expired(time.Now()) {
-		return old, fmt.Errorf("release %s %w", old.Token, errNotActive)
+	now := time.Now().UTC()
+	revived := old.expired(now)
+	if revived {
+		// Keeping the expiry of an expired release would publish to a dead link.
+		if o.KeepExpiry {
+			return old, fmt.Errorf("release %s %w", old.Token, errNotActive)
+		}
+		// Reviving a link needs known access; refuse before anything changes.
+		if o.Policy == nil {
+			if _, err = s.policy(old.Token); err != nil {
+				return old, errors.Join(errPolicyUnreadable, err)
+			}
+		}
 	}
 	if !o.KeepExpiry {
 		m.ExpiresAt = o.ExpiresAt
 	}
-	now := time.Now().UTC()
+	m.AfterExpiry = storedAfterExpiry(m.AfterExpiry)
+	if o.AfterExpiry != nil {
+		m.AfterExpiry = storedAfterExpiry(*o.AfterExpiry)
+	}
 	m.UpdatedAt = &now
 	m.Revision, err = newToken()
 	if err != nil {
@@ -714,7 +777,15 @@ func (s *store) replaceLocked(ctx context.Context, r *stagedRelease, o releaseOp
 	committed = true
 	// Until the selection is durable, a power loss can bring the old manifest
 	// back, so keep the bytes it names. They are private and only cost space.
-	if s.syncDir(s.manifests) != nil {
+	// If this update reopened an expired link, a power loss would also close it
+	// again. If it moved or cancelled a scheduled deletion, the startup sweep would
+	// even delete the release. In both cases a failure is reported.
+	rescued := revived || old.ExpiresAt != nil && old.afterExpiry() == afterExpiryDelete &&
+		(!o.KeepExpiry || m.afterExpiry() != afterExpiryDelete)
+	if err = s.syncManifests(rescued); err != nil {
+		if s.expiryUnsynced.Load() {
+			return m, err
+		}
 		return m, nil
 	}
 	// A delayed reader can finish old bytes or get 404, never new bytes under
@@ -731,8 +802,15 @@ func (s *store) replaceLocked(ctx context.Context, r *stagedRelease, o releaseOp
 	return m, nil
 }
 
-// setExpiry changes when a release is deleted; nil means never.
+// setExpiry changes when a release expires; nil means never. Its choice of
+// what happens then stays as it is.
 func (s *store) setExpiry(token string, at *time.Time) (manifest, error) {
+	return s.setExpiryConfirmed(token, at, nil, nil)
+}
+
+// setExpiryConfirmed also sets that choice unless it is nil, after checking the
+// release state the user approved.
+func (s *store) setExpiryConfirmed(token string, at *time.Time, choice *string, confirmation *releaseConfirmation) (manifest, error) {
 	unlock, err := s.lock()
 	if err != nil {
 		return manifest{}, err
@@ -742,8 +820,35 @@ func (s *store) setExpiry(token string, at *time.Time) (manifest, error) {
 	if err != nil {
 		return m, err
 	}
+	if err = confirmation.check(s, m); err != nil {
+		return m, err
+	}
+	// Reviving a link needs known access; refuse before the date changes.
+	if m.expired(time.Now()) {
+		if _, err = s.policy(token); err != nil {
+			return m, errors.Join(errPolicyUnreadable, err)
+		}
+	}
 	m.ExpiresAt = at
-	return m, s.writeManifest(m)
+	m.AfterExpiry = storedAfterExpiry(m.AfterExpiry)
+	if choice != nil {
+		m.AfterExpiry = storedAfterExpiry(*choice)
+	}
+	if err = s.writeManifest(m); err != nil {
+		return m, err
+	}
+	// A power loss must not bring back the old date or choice after success:
+	// the startup sweep would delete a release that was just restored.
+	return m, s.syncManifests(true)
+}
+
+// syncManifests makes manifest changes durable. A failure after an expiry change
+// is remembered until a later sync succeeds, because a power loss until then can
+// bring the old deletion date back. The caller holds the store lock.
+func (s *store) syncManifests(expiryChanged bool) error {
+	err := s.syncDir(s.manifests)
+	s.expiryUnsynced.Store(err != nil && (expiryChanged || s.expiryUnsynced.Load()))
+	return err
 }
 
 func (s *store) availableToken() (string, error) {
@@ -1058,7 +1163,8 @@ func (s *store) scanLocked() (releases []manifest, unreadable []string, _ error)
 	return releases, unreadable, nil
 }
 
-// expiredReleases is the sweeper's enumeration, under one lock.
+// expiredReleases is the sweeper's enumeration, under one lock: expired
+// releases that are to be deleted. Kept ones are not listed.
 func (s *store) expiredReleases(now time.Time) (expired, unreadable []string, _ error) {
 	unlock, err := s.lock()
 	if err != nil {
@@ -1070,7 +1176,7 @@ func (s *store) expiredReleases(now time.Time) (expired, unreadable []string, _ 
 		return nil, nil, err
 	}
 	for _, m := range releases {
-		if m.expired(now) {
+		if m.sweepable(now) {
 			expired = append(expired, m.Token)
 		}
 	}

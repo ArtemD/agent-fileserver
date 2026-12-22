@@ -47,6 +47,10 @@ class DocumentationTests(unittest.TestCase):
         self.data["info"]["Upload"]["ticket_seconds"] += 1
         self.stale("README.md")
         self.data = copy.deepcopy(self.contract)
+        self.data["info"]["default_expiry_days"] += 1
+        with self.assertRaisesRegex(ValueError, "FSERVER_DEFAULT_EXPIRY_DAYS"):
+            docs.sync(self.root, self.data)
+        self.data = copy.deepcopy(self.contract)
         schema = self.data["tools"][0]["InputSchema"]
         schema["properties"]["extra"] = {"type": "string"}
         self.stale("docs/MCP.md")
@@ -81,6 +85,8 @@ class DocumentationTests(unittest.TestCase):
         for name, old, new in (("compose.yaml", "FSERVER_RECORD_VISITS:-true", "FSERVER_RECORD_VISITS:-True"),
                                (".env.example", "# FSERVER_RECORD_VISITS=true\n", ""),
                                ("compose.yaml", "FSERVER_COUNTRY_SOURCE:-header", "FSERVER_COUNTRY_SOURCE:-dbip"),
+                               ("compose.yaml", "FSERVER_AFTER_EXPIRY:-keep", "FSERVER_AFTER_EXPIRY:-delete"),
+                               (".env.example", "# FSERVER_AFTER_EXPIRY=keep\n", ""),
                                (".env.example", "# FSERVER_COUNTRY_SOURCE=header\n", "")):
             path = self.root / name
             original = path.read_text()
