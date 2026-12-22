@@ -294,6 +294,14 @@ to call `begin_upload` again with the same arguments and idempotency key.
 An empty `password`, `token` or `filename` is refused, never read as omitted,
 and the arguments of an update are checked before the prompt.
 
+An update whose idempotency key already has a record (younger than 24 hours, or
+unreadable) is not asked about, so that a lost response is not answered with a
+question about an update that is already live. Skipping the question must never
+publish: the server marks the in-process request replay-only, the upload ticket
+keeps the mark, and the publisher then only answers from the record. If the
+record is gone by then, it changes nothing and says so. The mark comes from that
+lookup alone, not from a client field or header, or from a missing approval.
+
 The server checks the caller's account before showing a prompt. Unknown and
 foreign releases return `release not found`. The prompt includes the release
 URL and a label of at most 80 characters without control or format characters.

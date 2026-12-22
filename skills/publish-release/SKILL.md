@@ -41,6 +41,11 @@ the outcome is unclear. For a ticket upload, call `begin_upload`
 again for a fresh ticket using those same inputs. In the upload panel, use
 **Try again** to keep the original file and settings.
 
+Retrying an update with the same inputs does not ask the user again and never
+publishes a second time. If it reports that the earlier result is not
+available, check `list_releases` and `release_info`, and use a new
+`idempotency_key` only if the update is still needed.
+
 ## Share the result
 
 Wait for the release result. Use its `url`, `protected`, and `expires_at`

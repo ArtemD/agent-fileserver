@@ -70,7 +70,7 @@ func publishDirect(t *testing.T, f apiFixture, ctx context.Context, key string, 
 	id := requestID()
 	w.Header().Set("X-Request-ID", id)
 	f.a.publishSpool(ctx, &apiResponse{ResponseWriter: w}, id, identity, key, meta, policy, spool,
-		hex.EncodeToString(digest.Sum(nil)), f.a.mcpLimits(), nil)
+		hex.EncodeToString(digest.Sum(nil)), f.a.mcpLimits(), nil, false)
 	return w
 }
 

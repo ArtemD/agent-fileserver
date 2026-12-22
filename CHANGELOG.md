@@ -19,6 +19,10 @@ Each release on GitHub also lists every commit and the issues it closed.
 - A tar or tar.gz made by `git archive` can be published. Its comment-only global
   header is ignored; any other global header is still refused
   ([#99](https://github.com/ArtemD/agent-fileserver/issues/99)).
+- Retrying a completed update with the same `idempotency_key` no longer asks the
+  user to confirm it again. It returns the earlier result or an error, and never
+  publishes. The first question now names a new password (not its value), expiry
+  or label ([#93](https://github.com/ArtemD/agent-fileserver/issues/93)).
 - `Operators:` a second service on the same data directory refuses to start. Run
   one service per data directory; see [Upgrades](docs/INSTALL.md#upgrades)
   ([#96](https://github.com/ArtemD/agent-fileserver/issues/96)).

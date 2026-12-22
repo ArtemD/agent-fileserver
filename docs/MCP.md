@@ -494,7 +494,11 @@ changes nothing. Then:
    or other account's release is still `release not found`, with no prompt.
 2. The tool returns `resultType: "input_required"` with one form elicitation,
    `confirm`, and a `requestState`. The message names the action, the release
-   label and its URL. The form has one required checkbox, `confirm`.
+   label and its URL. For an update it also says when a new visitor password
+   (never its value), a new expiry or a new label will be set, and that links
+   stay under `/TOKEN/` while the exact page or file link can change. The form
+   has one required checkbox, `confirm`. A retry of an update is
+   [not asked about](#retries-of-an-update-are-not-asked-about).
 3. The client shows the form and retries the same call with
    `inputResponses.confirm` and the `requestState`. The action runs only for
    `{"action": "accept", "content": {"confirm": true}}`. `decline`, `cancel`
@@ -513,6 +517,29 @@ changes between acceptance and the write, the tool reports
 `release changed since confirmation`. A ticket upload reports the same error
 with HTTP 409. Call `begin_upload` again with the same arguments and idempotency
 key, complete the fresh confirmation, then use the new ticket.
+
+### Retries of an update are not asked about
+
+An update whose `idempotency_key` already has a record for this key, younger
+than 24 hours and in any state, is a retry: a question would be misleading, as
+the update may already be live. It runs without a prompt and can never publish.
+It returns the recorded result or an error:
+
+| Record | Result |
+|---|---|
+| Different bytes, options or password | `idempotency key was used with a different body` |
+| The earlier attempt did not finish | `previous publish outcome is ambiguous; list your uploads before retrying` |
+| Finished, and the release is gone | `release not found`; `original release is no longer active` at a ticket's `PUT` |
+| Finished, and the access policy cannot be read | `could not read release policy` |
+| Finished | The release as it is now |
+| Expired or unreadable by the time it is used | `the earlier result of this publish is not available; this retry changed nothing` |
+
+`begin_upload` still returns a ticket for a retry, and the answer comes from its
+`PUT`. The arguments and the release are checked first, and a valid `decline` is
+still answered with `cancelled: the user did not confirm`. An expired record
+counts for nothing: the user is asked. To publish something new, use a new
+`idempotency_key`. The server decides this mode alone; no argument or header
+requests it.
 
 New releases, `set_password`, `reset_password` and `set_expiry` run immediately.
 Clients that do not declare elicitation, and all earlier protocol versions,

@@ -337,7 +337,7 @@ class MCPLive(unittest.TestCase):
 
     # publish_limit is 30 publishes per key per hour and the whole suite
     # publishes more, so the lifecycle tests (24 and up) use their own key.
-    # The tests from 90 up come after it is used up and share a third key.
+    # The tests from 90 up run after that one is used up and share a third key.
     # All keys are in the suite's account, so cleanup works with any of them.
     def setUp(self):
         number = self._testMethodName.split("_")[1]
@@ -1489,7 +1489,7 @@ class MCPLive(unittest.TestCase):
         check(self.tool("list_releases", {})["count"] == before + 1,
               "publishing twice with the same key created a duplicate release")
 
-    def test_42_empty_arguments_are_refused(self):
+    def test_92_empty_arguments_are_refused(self):
         view = self.publish(args=self.site_args(expires_in_days=1))
         token = view["token"]
         before = self.release_totals()["count"]
@@ -1511,6 +1511,41 @@ class MCPLive(unittest.TestCase):
               "an invalid update asked for confirmation")
         check(self.release_totals()["count"] == before, "a refused call published something")
         self.public_bytes(token, "index.html", HTML)
+
+    def test_93_retry_of_a_completed_update_is_not_asked(self):
+        def body(result):
+            check(result.get("resultType") == "complete", "a retry asked for confirmation")
+            return json.loads((result.get("content") or [{}])[0].get("text", "{}"))
+
+        token = self.publish(args=self.site_args(expires_in_days=1))["token"]
+        update = self.site_args(token=token)
+        accept = {"action": "accept", "content": {"confirm": True}}
+        asked = self.confirm_call("publish_files", update)
+        check(asked.get("resultType") == "input_required", "update in place was not confirmed")
+        done = body(self.confirm_call("publish_files", update, accept, asked["requestState"]))
+        retry = body(self.confirm_call("publish_files", update))
+        check(retry.get("token") == token and retry.get("updated_at") == done.get("updated_at"),
+              "retry did not return the recorded result")
+        other = dict(update, files=[{"path": "index.html", "text": "other"}])
+        check(body(self.confirm_call("publish_files", other)).get("error")
+              == "idempotency key was used with a different body",
+              "a changed retry was not refused")
+
+        page = b"<!doctype html><title>Retried ticket</title><p>" + secrets.token_hex(8).encode() + b"</p>"
+        args = {"token": token, "filename": "index.html", "size": len(page),
+                "sha256": hashlib.sha256(page).hexdigest(),
+                "idempotency_key": secrets.token_urlsafe(24)}
+        path = self.write_fixture("retried-ticket.html", page)
+        asked = self.confirm_call("begin_upload", args)
+        check(asked.get("resultType") == "input_required", "ticket update was not confirmed")
+        views = []
+        for answer in ((accept, asked["requestState"]), ()):  # the retry follows the first PUT
+            ticket = body(self.confirm_call("begin_upload", args, *answer))
+            status, _, raw = self.put_upload(ticket, path)
+            views.append(self.uploaded_release(status, raw, "retried ticket update"))
+        check(views[0].get("updated_at") == views[1].get("updated_at"),
+              "a retried ticket published again")
+        self.public_bytes(token, "index.html", page)
 
     def confirm_call(self, tool, arguments, answer=None, state=None):
         params = {"name": tool, "arguments": arguments}

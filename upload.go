@@ -43,6 +43,7 @@ type uploadTicket struct {
 	filename, key                string
 	meta                         uploadMetadata
 	confirmation                 *releaseConfirmation
+	replayOnly                   bool // a retry that was not asked about
 	expires                      time.Time
 }
 
@@ -156,9 +157,10 @@ func (a *apiServer) beginUpload(w http.ResponseWriter, r *http.Request, id strin
 		return
 	}
 	confirmation, _ := r.Context().Value(releaseConfirmationKey{}).(*releaseConfirmation)
+	replayOnly, _ := r.Context().Value(replayOnlyKey{}).(bool)
 	sum, _ := hex.DecodeString(req.SHA256) // checked above
 	t := uploadTicket{agentID: identity.ID, agentLabel: identity.Label, account: identity.Account, size: req.Size, filename: filename,
-		key: req.IdempotencyKey, meta: meta, confirmation: confirmation}
+		key: req.IdempotencyKey, meta: meta, confirmation: confirmation, replayOnly: replayOnly}
 	copy(t.sha256[:], sum)
 	raw, expires, err := a.mintTicket(t, time.Now())
 	if errors.Is(err, errUploadTicketsFull) {
@@ -369,5 +371,5 @@ func (a *apiServer) serveUpload(w http.ResponseWriter, r *http.Request, id strin
 		return
 	}
 	identity := agentIdentity{ID: t.agentID, Label: t.agentLabel, Account: t.account}
-	a.publishSpool(ctx, w, id, identity, t.key, t.meta, policy, f, hex.EncodeToString(digest.Sum(nil)), limits, t.confirmation)
+	a.publishSpool(ctx, w, id, identity, t.key, t.meta, policy, f, hex.EncodeToString(digest.Sum(nil)), limits, t.confirmation, t.replayOnly)
 }

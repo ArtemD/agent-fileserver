@@ -29,7 +29,7 @@ type confirmReply struct {
 // confirmCall sends one sessionless 2026-07-28 tools/call. With elicit the
 // client declares form elicitation; answer and state are the retry's
 // inputResponses["confirm"] and requestState.
-func confirmCall(t *testing.T, f apiFixture, tool string, args map[string]any, elicit bool, answer map[string]any, state string) confirmReply {
+func confirmCall(t *testing.T, f apiFixture, tool string, args map[string]any, elicit bool, answer map[string]any, state string, edit ...func(*http.Request)) confirmReply {
 	t.Helper()
 	caps := map[string]any{}
 	if elicit {
@@ -56,6 +56,9 @@ func confirmCall(t *testing.T, f apiFixture, tool string, args map[string]any, e
 	r.Header.Set("MCP-Protocol-Version", "2026-07-28")
 	r.Header.Set("Mcp-Method", "tools/call")
 	r.Header.Set("Mcp-Name", tool)
+	for _, e := range edit {
+		e(r)
+	}
 	w := httptest.NewRecorder()
 	f.a.ServeHTTP(w, r)
 	var out struct {

@@ -522,7 +522,7 @@ func (a *apiServer) mcpCall(ctx context.Context, name string, raw json.RawMessag
 		b, _ := json.Marshal(args)
 		if args.Token != nil {
 			var r *mcp.CallToolResult
-			ctx, r = a.mcpConfirm(ctx, confirmTarget{Tool: name, Token: *args.Token}, func() [sha256.Size]byte {
+			ctx, r = a.mcpConfirm(ctx, confirmTarget{Tool: name, Token: *args.Token, Key: args.IdempotencyKey, Options: args.options()}, func() [sha256.Size]byte {
 				return sha256.Sum256(b)
 			})
 			if r != nil {
@@ -733,7 +733,7 @@ func (a *apiServer) mcpPublish(ctx context.Context, parent *http.Request, name s
 			return mcpFailureDetail("malformed archive", "", "the request body or archive could not be read")
 		}
 		var r *mcp.CallToolResult
-		ctx, r = a.mcpConfirm(ctx, confirmTarget{Tool: name, Token: *args.Token}, func() [sha256.Size]byte {
+		ctx, r = a.mcpConfirm(ctx, confirmTarget{Tool: name, Token: *args.Token, Key: args.IdempotencyKey, Options: options}, func() [sha256.Size]byte {
 			return confirmPublishDigest(args)
 		})
 		if r != nil {

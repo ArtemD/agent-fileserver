@@ -150,6 +150,16 @@ shows a confirmation prompt; and idempotency records written by 0.10.2 still
 replay. `mcp_live.py` repeats the empty-value refusals through Caddy, and
 `tests/ui_upload.test.mjs` checks that the panel leaves empty options out.
 
+`retry_test.go` covers retries of an update in place: a completed one returns
+its result without a prompt, and every other record state (different body or
+password, pending, unreadable policy or record, deleted release, and a record
+removed or expired before a ticket's `PUT`) is an error that leaves every file,
+record and ticket as it was, for `publish_files`, `publish_archive` and
+`begin_upload`. It also checks that a valid decline is still a decline, that no
+argument or header requests replay-only mode, that clients without elicitation
+behave as before, and what the prompt says. `mcp_live.py` repeats a completed
+update through Caddy.
+
 `ui_test.go` covers the MCP Apps side: the three `ui://agent-fileserver/*`
 resources (MIME type `text/html;profile=mcp-app`, `_meta.ui` with
 `prefersBorder`, `clipboardWrite` and the upload panel's `csp.connectDomains`),

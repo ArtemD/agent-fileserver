@@ -214,13 +214,22 @@ func (a *apiServer) cleanupReplays(now time.Time) error {
 		} else {
 			continue
 		}
-		if now.Sub(when) > 24*time.Hour {
+		if now.Sub(when) > replayLifetime {
 			if err = os.Remove(p); err != nil {
 				return err
 			}
 		}
 	}
 	return nil
+}
+
+// replayLifetime is how long an idempotency record answers retries.
+const replayLifetime = 24 * time.Hour
+
+// replayPath is the record of one key ID's idempotency key.
+func (a *apiServer) replayPath(keyID, key string) string {
+	kh := sha256.Sum256([]byte(keyID + "\x00" + key))
+	return filepath.Join(a.state, hex.EncodeToString(kh[:])+".json")
 }
 func isReplayFilename(n string) bool {
 	if len(n) != 69 || !strings.HasSuffix(n, ".json") {
@@ -1000,7 +1009,8 @@ func (a *apiServer) upload(w http.ResponseWriter, r *http.Request, id string, id
 		return
 	}
 	confirmation, _ := ctx.Value(releaseConfirmationKey{}).(*releaseConfirmation)
-	a.publishSpool(ctx, w, id, identity, key, meta, policy, f, hex.EncodeToString(h.Sum(nil)), limits, confirmation)
+	replayOnly, _ := ctx.Value(replayOnlyKey{}).(bool)
+	a.publishSpool(ctx, w, id, identity, key, meta, policy, f, hex.EncodeToString(h.Sum(nil)), limits, confirmation, replayOnly)
 }
 
 // spoolDigest starts the idempotency digest: canonical metadata without the
@@ -1017,11 +1027,11 @@ func spoolDigest(meta uploadMetadata) hash.Hash {
 // publishSpool turns a fully received private spool into a release: the
 // idempotency record, extraction, publisher validation and activation are the
 // same for MCP publishes and ticket uploads. The caller holds the publisher slot.
-func (a *apiServer) publishSpool(ctx context.Context, w http.ResponseWriter, id string, identity agentIdentity, key string, meta uploadMetadata, policy accessPolicy, f *os.File, digest string, limits apiConfig, confirmation *releaseConfirmation) {
-	kh := sha256.Sum256([]byte(identity.ID + "\x00" + key))
-	rp := filepath.Join(a.state, hex.EncodeToString(kh[:])+".json")
+// With replayOnly it only answers from the record and never publishes.
+func (a *apiServer) publishSpool(ctx context.Context, w http.ResponseWriter, id string, identity agentIdentity, key string, meta uploadMetadata, policy accessPolicy, f *os.File, digest string, limits apiConfig, confirmation *releaseConfirmation, replayOnly bool) {
+	rp := a.replayPath(identity.ID, key)
 	old, e := readReplay(rp)
-	if e == nil && time.Since(old.Created) <= 24*time.Hour {
+	if e == nil && time.Since(old.Created) <= replayLifetime {
 		if rw, ok := w.(*apiResponse); ok && validToken(old.Release.Token) {
 			rw.release = old.Release.Token
 		}
@@ -1052,6 +1062,10 @@ func (a *apiServer) publishSpool(ctx context.Context, w http.ResponseWriter, id 
 		}
 		view.Notice = expiryNotice(current, time.Now())
 		apiJSON(w, 201, view)
+		return
+	}
+	if replayOnly { // Missing, expired or unreadable by now.
+		apiError(w, 409, id, "the earlier result of this publish is not available; this retry changed nothing")
 		return
 	}
 	if e != nil && !errors.Is(e, os.ErrNotExist) {

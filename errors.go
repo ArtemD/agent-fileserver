@@ -229,6 +229,9 @@ var errorHints = map[string]string{
 	"invalid metadata or label":                 hintLabel + " " + hintPassword,
 	"idempotency key was used with a different body": "This idempotency_key already published different bytes or a different password in the last 24 hours. " +
 		"Use a new idempotency_key for new content; reuse a key only to retry exactly the same bytes and password.",
+	"the earlier result of this publish is not available; this retry changed nothing": "This call was taken as a retry of an earlier publish, so the user was " +
+		"not asked, but the record of that attempt has expired or cannot be read. Call list_releases and release_info to see what was published " +
+		"before trying again; if the update is still needed, use a new idempotency_key.",
 	"previous publish outcome is ambiguous; list your uploads before retrying": "An earlier attempt with this idempotency_key may or may not have published. " + hintCheckReleases,
 	"previous publish outcome is ambiguous; list your uploads":                 "The record of an earlier attempt with this idempotency_key is unreadable. " + hintCheckReleases,
 	"original release is no longer active":                                     "This idempotency_key published a release that has since been deleted. Publish again with a new idempotency_key.",
