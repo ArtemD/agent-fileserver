@@ -110,8 +110,14 @@ class DocumentationTests(unittest.TestCase):
         self.data["quoted"].remove("updated_at")
         refused("remove updated_at from SKILL_TERMS: the Go code no longer has it")
         self.data = copy.deepcopy(self.contract)
+        self.data["quoted"].append("example_term")
+        with mock.patch.object(docs, "SKILL_TERMS", docs.SKILL_TERMS | {"example_term"}):
+            refused("remove example_term from SKILL_TERMS: the skill does not name it")
+        self.data = copy.deepcopy(self.contract)
         self.data["download"] *= 2
-        refused("up to 2 MiB")
+        path.write_text(original + f"\nSomething else (up to {docs.size(self.data['download'])}).\n")
+        refused(rf"say `download_release` \(up to {docs.size(self.data['download'])}\)")
+        path.write_text(original)
         self.data = copy.deepcopy(self.contract)
         with mock.patch.dict(docs.SKILL_OMITS, {"list_visits.limit": " "}):
             refused("give a reason for list_visits.limit")

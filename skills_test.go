@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http/httptest"
+	"os"
 	"reflect"
 	"strings"
 	"testing"
@@ -173,6 +174,65 @@ func TestPublishSkillCoversSitesAndUpdates(t *testing.T) {
 		"`set_password`", "`set_expiry`", "`expires_in_days`", "`default_after_expiry`", "`viewer`", "`notice`"} {
 		if !strings.Contains(publishSkillMarkdown, want) {
 			t.Errorf("the skill does not mention %s", want)
+		}
+	}
+	// Each of these was once wrong or missing, and led to deleted files, a duplicate or a refused publish.
+	reference, err := os.ReadFile("docs/MCP.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, c := range map[string]struct {
+		text string
+		want []string
+	}{
+		"skill": {publishSkillMarkdown, []string{
+			"existing one keeps its own choice when you update it or call `set_expiry`: check it with `release_info` first",
+			"If the user only wants the link to end, pass `\"after_expiry\": \"keep\"`",
+			"Note `updated_at` from `release_info` first",
+			"with the value it had before the update; do not compare it with your own clock",
+			"Missing or unchanged: the content has not been replaced. If the first attempt may still be running, wait and look again",
+			"A new `password` may be active all the same, so tell the user, and change it only if they ask",
+			"You do not know the old value: check the content",
+			fmt.Sprintf("can go on publishing for up to %d minutes, even if the client is gone", int(uploadPublishWindow.Minutes())),
+			"wait and retry with the same key",
+			"`FILE` replaced by the quoted path",
+			"refused for a single file, also with `filename`",
+			"with `index.html` at the top level: it is refused",
+			"Routes with a dot, such as `/users/j.doe`, still answer 404",
+			"pass its name as `filename` to `begin_upload`",
+			"tick **Publish as one file** in the panel",
+			"Within those 24 hours, always try that first",
+			"`\"truncated\": true` leaves out older releases",
+			"If you do not know the token, ask the user or the server owner before publishing again",
+			"`\"incomplete\": true`, a release that neither shows may still exist: ask the server owner",
+		}},
+		"hint": {hintCheckReleases, []string{
+			"with the value it had before the update, not with your own clock",
+			"missing or unchanged, the content has not been replaced, but a new password may already be active",
+			"\"truncated\": true leaves out older releases",
+			"if you do not know the token, ask the server owner before publishing again",
+			"\"incomplete\": true, a release that neither shows may still exist: ask the server owner",
+		}},
+		"hint for a running upload": {errorHints["another upload is in progress; call begin_upload again later"], []string{
+			fmt.Sprintf("up to %d minutes after the last byte", int(uploadPublishWindow.Minutes()))}},
+		"hint for a used ticket":     {errorHints["a valid, unused upload ticket from begin_upload is required"], []string{"replace FILE with the quoted path"}},
+		"hint for a missing release": {errorHints["release not found"], []string{"Call release_info with the token"}},
+		"docs/MCP.md": {string(reference), []string{
+			fmt.Sprintf("can go on publishing for up to %d minutes, even if the client disconnects", int(uploadPublishWindow.Minutes())),
+			"with the value it had before the update, not with the client's clock",
+			"missing or unchanged, the content has not been replaced. A new password is stored before the new content is selected, so it may already be active",
+			"A list with `truncated` leaves out older releases",
+			"if you do not know the token, ask the server owner before publishing again",
+			"If it answers `release not found` too, publish again without `token`",
+			"First call `release_info` with the token",
+			"replace it with the quoted local path",
+		}},
+	} {
+		text := strings.Join(strings.Fields(c.text), " ")
+		for _, want := range c.want {
+			if !strings.Contains(text, want) {
+				t.Errorf("the %s does not say: %s", name, want)
+			}
 		}
 	}
 }

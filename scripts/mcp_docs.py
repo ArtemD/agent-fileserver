@@ -53,7 +53,7 @@ SKILL_OMITS = {
 # Every other name the skill puts in a code span: result fields and fixed values.
 SKILL_TERMS = {
     "bytes", "default_after_expiry", "delete", "expires_at", "hint", "incomplete", "keep",
-    "node_modules", "notice", "protected", "updated_at", "viewer",
+    "node_modules", "notice", "protected", "truncated", "updated_at", "viewer",
 }
 
 
@@ -93,8 +93,9 @@ def check_skill(root, data):
                  + ("the skill names it" if key in wanted else "it no longer exists or its tool is not in the skill")
                  for key in sorted(SKILL_OMITS) if key not in wanted or wanted[key] in named]
     problems += [f"give a reason for {key} in SKILL_OMITS" for key, reason in SKILL_OMITS.items() if not reason.strip()]
-    if f"(up to {size(data['download'])})" not in " ".join(skill.split()):
-        problems.append(f"say that download_release returns (up to {size(data['download'])})")
+    limit = f"`download_release` (up to {size(data['download'])})"
+    if limit not in " ".join(skill.split()):
+        problems.append(f"say {limit}")
     if problems:
         raise ValueError(f"{SKILL} is out of step with the MCP tools: " + "; ".join(problems))
 
