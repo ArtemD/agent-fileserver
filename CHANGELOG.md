@@ -10,6 +10,49 @@ Each release on GitHub also lists every commit and the issues it closed.
 
 ## [Unreleased]
 
+### Changed
+
+- `Clients:` an empty `password`, `token` or `filename` is refused instead of
+  counting as omitted, so an unset variable cannot publish publicly or create a
+  second release. Leave the argument out; see [Upgrades](docs/INSTALL.md#upgrades)
+  ([#92](https://github.com/ArtemD/agent-fileserver/issues/92)).
+- A tar or tar.gz made by `git archive` can be published. Its comment-only global
+  header is ignored; any other global header is still refused
+  ([#99](https://github.com/ArtemD/agent-fileserver/issues/99)).
+- Retrying a completed update with the same `idempotency_key` no longer asks the
+  user to confirm it again. It returns the earlier result or an error, and never
+  publishes. The first question now names a new password (not its value), expiry
+  or label ([#93](https://github.com/ArtemD/agent-fileserver/issues/93)).
+- `Clients:` updating an expired release needs `expires_in_days`, which revives
+  it. Before, the update reported success but the link stayed dead; see
+  [Upgrades](docs/INSTALL.md#upgrades) ([#95](https://github.com/ArtemD/agent-fileserver/issues/95)).
+- `Operators:` a second service on the same data directory refuses to start. Run
+  one service per data directory; see [Upgrades](docs/INSTALL.md#upgrades)
+  ([#96](https://github.com/ArtemD/agent-fileserver/issues/96)).
+
+### Fixed
+
+- The service removes at start what a crash left in its private working
+  directories, instead of keeping most of it forever. A publish or update is
+  safely on disk before it is reported or old content is deleted
+  ([#96](https://github.com/ArtemD/agent-fileserver/issues/96)).
+
+- An update with invalid arguments is refused before the user is asked to confirm
+  it ([#92](https://github.com/ArtemD/agent-fileserver/issues/92)).
+
+### Security
+
+- Revoking a key, or its expiry, also stops publishes the server had already
+  accepted, including running uploads. Before, they still went live
+  ([#94](https://github.com/ArtemD/agent-fileserver/issues/94)).
+- Failed keys, failed upload tickets and visitor password guesses from IPv6 are
+  counted per /64 network instead of per address, because one client normally
+  controls a whole /64 ([#98](https://github.com/ArtemD/agent-fileserver/issues/98)).
+- `Operators:` names ending in `.env`, in any letter case, are refused, and
+  existing ones are no longer served. Find affected releases before upgrading;
+  see [Upgrades](docs/INSTALL.md#upgrades)
+  ([#99](https://github.com/ArtemD/agent-fileserver/issues/99)).
+
 ## [0.10.2] - 2026-12-22
 
 ### Changed

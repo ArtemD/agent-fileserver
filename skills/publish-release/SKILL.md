@@ -22,6 +22,9 @@ release, or recover an interrupted publish.
   neither the file bytes nor an upload panel, explain what the user needs to
   supply or suggest a client with the upload panel.
 
+Leave out any option you do not want to set: an empty `password`, `token` or
+`filename` is refused.
+
 New releases are public unless the publish includes a visitor password. If
 the intended audience is unclear, ask before publishing. Keep management
 keys and upload tickets out of chat. When updating a shared release, use its
@@ -37,6 +40,11 @@ Check `list_releases` and, if needed, `release_info` first. Do the same if
 the outcome is unclear. For a ticket upload, call `begin_upload`
 again for a fresh ticket using those same inputs. In the upload panel, use
 **Try again** to keep the original file and settings.
+
+Retrying an update with the same inputs does not ask the user again and never
+publishes a second time. If it reports that the earlier result is not
+available, check `list_releases` and `release_info`, and use a new
+`idempotency_key` only if the update is still needed.
 
 ## Share the result
 

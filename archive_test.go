@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -364,5 +365,167 @@ func TestArchiveUnsupportedFormatsNamed(t *testing.T) {
 		if _, e := extractArtifact(context.Background(), bytes.NewReader(fixtureTar(t, tarFixture{first, 0, "x", nil}, tarFixture{"index.html", 0, "x", nil})), dst, archiveTestConfig()); e != nil {
 			t.Fatalf("%s: %v", first, e)
 		}
+	}
+}
+
+// globalTar puts one global PAX header with exactly these records before the
+// files. It is written as a regular member and then retyped, so that record
+// sets tar.Writer would not produce can be tested too.
+func globalTar(t *testing.T, records [][2]string, files ...tarFixture) []byte {
+	t.Helper()
+	body := ""
+	for _, r := range records {
+		rest := " " + r[0] + "=" + r[1] + "\n"
+		n := len(rest)
+		for n != len(rest)+len(strconv.Itoa(n)) {
+			n = len(rest) + len(strconv.Itoa(n))
+		}
+		body += strconv.Itoa(n) + rest
+	}
+	b := fixtureTar(t, append([]tarFixture{{"pax_global_header", 0, body, nil}}, files...)...)
+	b[156] = tar.TypeXGlobalHeader
+	copy(b[148:156], "        ")
+	sum := 0
+	for _, c := range b[:512] {
+		sum += int(c)
+	}
+	copy(b[148:156], fmt.Sprintf("%06o\x00 ", sum))
+	return b
+}
+
+func TestArchiveGlobalCommentHeaderIsIgnored(t *testing.T) {
+	long := "site/" + strings.Repeat("n", 120) + ".txt" // needs a local PAX header
+	files := []tarFixture{{"site/index.html", 0, "page", nil}, {long, 0, "long", nil}}
+	for name, records := range map[string][][2]string{
+		"comment":       {{"comment", "0123456789abcdef0123456789abcdef01234567"}},
+		"empty comment": {{"comment", ""}},
+	} {
+		for _, gzipIt := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s gzip=%v", name, gzipIt), func(t *testing.T) {
+				b := globalTar(t, records, files...)
+				if gzipIt {
+					b = fixtureGzip(t, b)
+				}
+				dir := t.TempDir()
+				root, err := extractArtifact(context.Background(), bytes.NewReader(b), dir, archiveTestConfig())
+				if err != nil {
+					t.Fatal(err)
+				}
+				names, err := originalEntries(dir)
+				if err != nil || len(names) != 3 || root != filepath.Join(dir, "site") {
+					t.Fatalf("root %q, entries %q, %v", root, names, err)
+				}
+				for _, f := range files {
+					if got, err := os.ReadFile(filepath.Join(dir, f.name)); err != nil || string(got) != f.body {
+						t.Fatalf("%s: %q, %v", f.name, got, err)
+					}
+				}
+			})
+		}
+	}
+	// The header still counts towards the entry limit, and alone publishes nothing.
+	comment := [][2]string{{"comment", "c"}}
+	cfg := archiveTestConfig()
+	cfg.MaxEntries = 1
+	if _, err := extractArtifact(context.Background(), bytes.NewReader(globalTar(t, comment, tarFixture{"a.txt", 0, "", nil})), t.TempDir(), cfg); !errors.Is(err, errArchiveLimit) {
+		t.Fatalf("header not counted: %v", err)
+	}
+	if _, err := extractArtifact(context.Background(), bytes.NewReader(globalTar(t, comment)), t.TempDir(), archiveTestConfig()); !errors.Is(err, errUnsafeArchive) {
+		t.Fatalf("header alone: %v", err)
+	}
+}
+
+func TestArchiveOtherGlobalHeadersAreRefused(t *testing.T) {
+	for name, records := range map[string][][2]string{
+		"empty":            nil,
+		"size only":        {{"size", "4096"}},
+		"path only":        {{"path", "evil.html"}},
+		"comment and path": {{"comment", "c"}, {"path", "evil.html"}},
+		"comment and size": {{"comment", "c"}, {"size", "0"}},
+		"comment and bad":  {{"comment", "c"}, {"size", "x"}},
+		"sparse":           {{"comment", "c"}, {"GNU.sparse.offset", "0"}, {"GNU.sparse.numbytes", "1"}},
+		"other":            {{"mtime", "1"}},
+		"upper case":       {{"Comment", "c"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := globalTar(t, records, tarFixture{"index.html", 0, "page", nil})
+			_, err := extractArtifact(context.Background(), bytes.NewReader(b), t.TempDir(), archiveTestConfig())
+			var refused *archiveError
+			want := "pax_global_header"
+			for _, r := range records {
+				if r[0] == "path" {
+					want = r[1] // Go applies the record to the header it returns
+				}
+			}
+			if !errors.As(err, &refused) || !refused.unsafe || refused.entry != want ||
+				refused.reason != "only regular files and directories are allowed" {
+				t.Fatalf("not refused as before: %v", err)
+			}
+		})
+	}
+}
+
+func TestArchiveFromGitArchive(t *testing.T) {
+	git, err := exec.LookPath("git")
+	if err != nil {
+		t.Skip("git is not installed")
+	}
+	repo := t.TempDir()
+	var env []string
+	for _, v := range os.Environ() {
+		if !strings.HasPrefix(v, "GIT_") { // a hook's GIT_DIR must not apply here
+			env = append(env, v)
+		}
+	}
+	env = append(env, "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1",
+		"GIT_AUTHOR_NAME=a", "GIT_AUTHOR_EMAIL=a@example.invalid",
+		"GIT_COMMITTER_NAME=a", "GIT_COMMITTER_EMAIL=a@example.invalid")
+	run := func(args ...string) []byte {
+		t.Helper()
+		cmd := exec.Command(git, args...)
+		cmd.Dir, cmd.Env = repo, env
+		out, err := cmd.Output()
+		if err != nil {
+			t.Fatalf("git %s: %v", args[0], err)
+		}
+		return out
+	}
+	files := map[string]string{"index.html": "page", "css/site.css": "body{}", strings.Repeat("n", 120) + ".txt": "long"}
+	for name, body := range files {
+		if err = os.MkdirAll(filepath.Dir(filepath.Join(repo, name)), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err = os.WriteFile(filepath.Join(repo, name), []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run("init", "-q")
+	run("add", ".")
+	run("commit", "-q", "-m", "site")
+	for _, args := range [][]string{{"--format=tar"}, {"--format=tar.gz"}, {"--format=tar", "--prefix=site/"}, {"--format=tar.gz", "--prefix=site/"}} {
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			b := run(append(append([]string{"archive"}, args...), "HEAD")...)
+			if args[0] == "--format=tar" && b[156] != tar.TypeXGlobalHeader {
+				t.Fatal("git archive wrote no global header; the test proves nothing")
+			}
+			dir := t.TempDir()
+			root, err := extractArtifact(context.Background(), bytes.NewReader(b), dir, archiveTestConfig())
+			if err != nil {
+				t.Fatal(err)
+			}
+			for name, body := range files {
+				if got, err := os.ReadFile(filepath.Join(root, name)); err != nil || string(got) != body {
+					t.Fatalf("%s: %q, %v", name, got, err)
+				}
+			}
+			p, err := inspectSource(root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer p.root.Close()
+			if len(p.files) != len(files) {
+				t.Fatalf("publisher sees %d files", len(p.files))
+			}
+		})
 	}
 }

@@ -84,6 +84,34 @@ containers (xz, zstd, bzip2, 7z, rar, lzip, lz4) are named from their first
 bytes after tar parsing has already failed, and refused; no extra decoder or
 dependency is exposed to untrusted input.
 
+A global tar header is ignored only when its sole record is `comment`, as `git
+archive` writes; it still counts towards the entry limit. Names ending in `.env`,
+in any letter case, are refused at publication, and Caddy answers 404 for such
+paths in releases stored earlier.
+
+## Crash recovery
+
+A crash or power loss can leave private work behind. `serve` first takes an
+exclusive `flock` on `data/staging` and holds it until it exits, so a second
+service on the same data refuses to start and removes nothing. The admin
+commands and the health check do not take it. `serve` also refuses a live socket
+before removing anything, which covers a service from before the lock.
+
+Before it accepts requests it removes only its own names with the type it
+creates (`N` is the number Go appends to a temporary name):
+
+- `staging/`: directories `release-N` and `delete-TOKEN-N`, files `compress-N`;
+- `incoming/`: directories `api-extract-N`, files `api-upload-N`,
+  `api-upload-put-N` and `api-upload-mcp-N`.
+
+None of these is the served copy of a release. A publish reports success only
+after the move into `public/` is synced to disk, and an update deletes the old
+content only after the selection of the new content is synced. Links are never
+followed or removed, other names and wrong types are kept, and `public/`, release
+records, replay records and keys are not touched. A failed removal is logged with
+`"operation":"recover"` and does not stop the service. The daily cleanup of
+`incoming/` uses the same names.
+
 ## Updates and expiry
 
 A publish with `token` replaces the content of an existing release. The new
@@ -128,8 +156,12 @@ version has a link to show, but nothing reads it back.
 Releases expire (60 days by default, operator setting, 0 = never). Expiry fails
 closed at the authorization check: every release request goes through
 `/_internal/authorize`, which answers 404 from the instant of `expires_at`,
-whether or not the sweeper has run. The sweeper only reclaims space. It runs
-inside the service at start and every 10 minutes, takes the publisher lock and
+whether or not the sweeper has run. An update in place keeps the expiry, so it
+is refused like a missing release unless it gives `expires_in_days`; this is
+checked before any prompt or upload and again under the publisher lock. Only an
+exact retry of a recorded update is let through, to be answered from its record.
+
+The sweeper only reclaims space. It runs inside the service at start and every 10 minutes, takes the publisher lock and
 re-checks the expiry before it deletes, so a `set_expiry` or update that raced
 it wins. Each deletion writes one `expire` audit line (token and status, no
 agent, no content). A manifest it cannot read gets one such line per sweep,
@@ -176,7 +208,7 @@ management key can obtain one.
 
 | Threat | Mitigation |
 |---|---|
-| Guessing a ticket | 256 bits; failed attempts count towards the same per-IP limit as bad keys (10/minute, shared with `/mcp`) |
+| Guessing a ticket | 256 bits; failed attempts count towards the same per-IP limit as bad keys (10/minute, shared with `/mcp`; IPv6 by /64) |
 | Disk exhaustion | Declared size is capped (1 GiB default) and checked against `Content-Length`; Caddy caps the body at the same limit; free-space headroom is checked up front (507); archive size, extracted size and entry limits apply; one upload is received at a time |
 | Slow or stalled clients | One upload at a time; at most 60 minutes to send the body and 15 minutes to publish; at most 8 pending tickets |
 | Leakage | Ticket only in the `Authorization` header, which Caddy redacts from the access log; never in a URL, audit log or tool result beyond the one that mints it; short life and single use limit the damage of a leak |
@@ -263,6 +295,17 @@ release changes between acceptance and the write, the action reports
 `release changed since confirmation`. With a ticket, HTTP 409 tells the client
 to call `begin_upload` again with the same arguments and idempotency key.
 
+An empty `password`, `token` or `filename` is refused, never read as omitted,
+and the arguments of an update are checked before the prompt.
+
+An update whose idempotency key already has a record (younger than 24 hours, or
+unreadable) is not asked about, so that a lost response is not answered with a
+question about an update that is already live. Skipping the question must never
+publish: the server marks the in-process request replay-only, the upload ticket
+keeps the mark, and the publisher then only answers from the record. If the
+record is gone by then, it changes nothing and says so. The mark comes from that
+lookup alone, not from a client field or header, or from a missing approval.
+
 The server checks the caller's account before showing a prompt. Unknown and
 foreign releases return `release not found`. The prompt includes the release
 URL and a label of at most 80 characters without control or format characters.
@@ -273,6 +316,14 @@ the file contents when they can be read safely.
 The management key still determines what the client can access.
 
 ## Credentials and privacy
+
+An accepted publish does not outlive its key. The publisher reads the registry
+again before it looks at the idempotency record, and again just before it writes
+the pending record and activates. A revocation or expiry that completes before
+that last read starts prevents activation, as does an unreadable registry; a
+later revocation does not undo a release. Nothing is recorded for a refused
+attempt. There is no notification of registry changes, so running requests are
+not cancelled.
 
 Named API keys have 256 random bits, independent revocation and optional expiry;
 the server registry stores only SHA-256 hashes. Each key manages its account's
@@ -350,6 +401,10 @@ Request deadlines are application budgets, not a promise about upstream limits.
 MCP JSON has a separately larger envelope limit because of base64 overhead.
 
 Authentication failures and uncached visitor password guesses are rate-limited.
+The client is counted by address for IPv4 (also IPv4-mapped IPv6) and by /64
+network for IPv6, because one IPv6 client normally controls a whole /64. Clients
+in one /64 therefore share a limit; a valid key is still never locked out by
+someone else's failures.
 Bcrypt work and the successful-password cache are bounded. Valid API keys are
 not locked out by another caller's failed-key guesses.
 

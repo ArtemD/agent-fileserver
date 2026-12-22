@@ -516,21 +516,32 @@ func TestAPIInternalAuthorizeIgnoresVisitorQuery(t *testing.T) {
 func TestAPICleanupOnlyOwnedStaleFilesAndReplayExpiry(t *testing.T) {
 	f := testAPI(t)
 	keep := put(t, f.a.incoming, "user-owned/data", []byte("keep"))
-	stale := put(t, f.a.incoming, "api-extract-stale/data", []byte("stale"))
+	stale := put(t, f.a.incoming, "api-extract-1/data", []byte("stale"))
 	old := time.Now().Add(-25 * time.Hour)
 	if e := os.Chtimes(filepath.Dir(stale), old, old); e != nil {
 		t.Fatal(e)
 	}
-	recent := put(t, f.a.incoming, "api-upload-recent", nil)
+	recent := put(t, f.a.incoming, "api-upload-2", nil)
+	// Old, but not names or types the service creates.
+	unknown := put(t, f.a.incoming, "api-upload-kept", nil)
+	wrongType := put(t, f.a.incoming, "api-upload-3/data", nil)
+	link := filepath.Join(f.a.incoming, "api-upload-4")
+	if e := os.Symlink(keep, link); e != nil {
+		t.Fatal(e)
+	}
 	name := strings.Repeat("a", 64) + ".json"
 	rp := filepath.Join(f.a.state, name)
 	if _, e := f.a.writeReplay(rp, apiReplay{Created: old, Digest: "x", State: "pending"}); e != nil {
 		t.Fatal(e)
 	}
-	if e := f.a.cleanup(time.Now()); e != nil {
+	// Clean up as of a day later: a link's own time cannot be set back.
+	if e := os.Chtimes(recent, time.Now().Add(25*time.Hour), time.Now().Add(25*time.Hour)); e != nil {
 		t.Fatal(e)
 	}
-	for _, p := range []string{keep, recent} {
+	if e := f.a.cleanup(time.Now().Add(25 * time.Hour)); e != nil {
+		t.Fatal(e)
+	}
+	for _, p := range []string{keep, recent, unknown, wrongType, link} {
 		if _, e := os.Stat(p); e != nil {
 			t.Fatal("deleted nonstale/nonowned file", e)
 		}

@@ -123,8 +123,9 @@ var errorHints = map[string]string{
 		"Check release_info and ask the user to confirm the current release. For a ticket upload, call begin_upload again with the same arguments.",
 	"could not prepare confirmed publish": "The server could not prepare the release. Nothing was published, so retrying with the same " +
 		"idempotency_key and bytes is safe (for a ticket upload, call begin_upload again first). Quote request_id if it keeps failing.",
-	"release not found": "No active release of your account has this token (it may have been deleted or have expired). Call list_releases for current tokens; " +
-		"a deleted release cannot be restored, so publish it again, without token, if you still need it. Nothing was changed.",
+	"release not found": "No active release of your account has this token (it may have been deleted or have expired). Call list_releases for current tokens. " +
+		"An expired release that is still listed can be revived: update it with expires_in_days, or call set_expiry. " +
+		"A deleted release cannot be restored, so publish it again, without token, if you still need it. Nothing was changed.",
 	"invalid release token": "token must be the 22-character token of an existing release, as list_releases shows it. " +
 		"Leave token out to publish a new release. Nothing was published.",
 	"expires_in_days must be an integer from 0 to 3650": "Pass expires_in_days as a whole number of days from now: 1 to 3650 to have the release " +
@@ -139,6 +140,9 @@ var errorHints = map[string]string{
 	"too many authentication failures": "Too many invalid keys or tickets from this client in the last minute. Wait 60 seconds (Retry-After) and retry once with a valid credential; do not retry in a loop.",
 	"authentication required": "Send the agent key as 'Authorization: Bearer KEY', or as 'X-Auth-Token: KEY' when the MCP host reserves " +
 		"Authorization. Only the server owner can create keys (docker compose run --rm -T admin token create); never put a key in chat or tool arguments.",
+	"the agent key was revoked or expired before publishing; this call published nothing": "The key behind this publish stopped being usable " +
+		"while the server was working (revoked, expired, or the key registry cannot be read). Do not retry with it: ask the server owner " +
+		"for a working key, then check list_releases before publishing again.",
 	"a valid, unused upload ticket from begin_upload is required": "The upload ticket is missing, expired (tickets last 30 minutes), already used, " +
 		"or its agent key was revoked. Call begin_upload again and run the curl command it returns unchanged, including the Authorization header.",
 	"expected one JSON-RPC request object":                            "Send exactly one JSON-RPC 2.0 request object per HTTP POST. This is an MCP client problem, not a problem with your content.",
@@ -183,6 +187,13 @@ var errorHints = map[string]string{
 		"Each path is relative like 'css/site.css' with no leading '/', no '..', no '.' prefixes and no duplicates, and each file has exactly one of " +
 		"text (valid UTF-8) or content_base64 (standard padded base64, no line breaks).",
 
+	"password is empty; omit it instead": "An empty password was sent, often from an unset variable. To protect the release, send 8 to 72 UTF-8 bytes; " +
+		"otherwise leave password out: a new release is then public and an update keeps its current access. Nothing was changed or published.",
+	"token is empty; omit it instead": "An empty token was sent, often from an unset variable. To update a release, send its 22-character token " +
+		"from list_releases; leave token out only to publish a new release. Nothing was changed or published.",
+	"filename is empty; omit it instead": "To publish one file, send its name as filename; leave filename out to upload a ZIP, tar or tar.gz website. " +
+		"Nothing was changed or published.",
+
 	// Passwords.
 	"password must be 8 to 72 UTF-8 bytes without control characters": hintPassword,
 	"invalid viewer password":                       hintPassword,
@@ -222,6 +233,9 @@ var errorHints = map[string]string{
 	"invalid metadata or label":                 hintLabel + " " + hintPassword,
 	"idempotency key was used with a different body": "This idempotency_key already published different bytes or a different password in the last 24 hours. " +
 		"Use a new idempotency_key for new content; reuse a key only to retry exactly the same bytes and password.",
+	"the earlier result of this publish is not available; this retry changed nothing": "This call was taken as a retry of an earlier publish, so the user was " +
+		"not asked, but the record of that attempt has expired or cannot be read. Call list_releases and release_info to see what was published " +
+		"before trying again; if the update is still needed, use a new idempotency_key.",
 	"previous publish outcome is ambiguous; list your uploads before retrying": "An earlier attempt with this idempotency_key may or may not have published. " + hintCheckReleases,
 	"previous publish outcome is ambiguous; list your uploads":                 "The record of an earlier attempt with this idempotency_key is unreadable. " + hintCheckReleases,
 	"original release is no longer active":                                     "This idempotency_key published a release that has since been deleted. Publish again with a new idempotency_key.",

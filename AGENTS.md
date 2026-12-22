@@ -68,6 +68,7 @@ an already running disposable test stack. Never set that flag on an install host
 | `main.go`, `cli_management.go` | Key admin CLI, `serve`, `healthcheck`, stale-socket recovery |
 | `mcp.go` | MCP tools; the only management surface |
 | `api.go` | Auth, rate limits, in-process release core, Caddy `forward_auth` endpoint (also refuses expired releases), expiry sweeper |
+| `recovery.go` | Data directory lock of `serve` and removal of crash leftovers at start, by exact name and type |
 | `publish.go`, `archive*.go`, `security.go` | Publisher (new release and in-place update), archive extraction, keys, policies |
 | `confirm.go` | Human confirmation of deletes, password removal and updates in place (MCP 2026-07-28 elicitation, signed `requestState`) |
 | `errors.go` | Error responses: stable error strings plus a next-step `hint` for every one |

@@ -12,6 +12,10 @@ package main
 // not against a malicious client, which authentication and account
 // separation still handle.
 //
+// A request whose idempotency key already has a record is a retry and is not
+// asked about. It then runs in replay-only mode, which the publisher never
+// leaves: it returns the recorded result or an error.
+//
 // No state is stored: requestState is an expiry plus an HMAC, under a
 // per-process random key, over the caller's account and key, the tool and the
 // complete tool arguments and the release state shown to the user. A restart
@@ -46,6 +50,10 @@ const (
 type mcpCallKey struct{}
 type releaseConfirmationKey struct{}
 
+// replayOnlyKey marks an in-process request that skipped the question because
+// it is a retry, so it must not publish. Only mcpConfirm sets it.
+type replayOnlyKey struct{}
+
 var errConfirmationChanged = errors.New("release changed since confirmation")
 
 // confirmNote is added to the descriptions of the confirmed tools.
@@ -56,6 +64,10 @@ type confirmTarget struct {
 	Tool, Token string
 	Arguments   [sha256.Size]byte
 	Release     releaseConfirmation
+	// For updates only, and both covered by Arguments: the idempotency key to
+	// look up and the options the prompt names.
+	Key     string
+	Options publishOptions
 }
 
 // releaseConfirmation identifies the manifest and access policy together. It
@@ -194,22 +206,50 @@ func confirmLabel(label string) string {
 	return label
 }
 
-func confirmPrompt(tool string, v manifest) (message, checkbox string) {
+func (a *apiServer) confirmPrompt(t confirmTarget, v manifest) (message, checkbox string) {
 	name := "this release"
 	if label := confirmLabel(v.Label); label != "" {
 		name = fmt.Sprintf("the release %q", label)
 	}
-	switch tool {
+	switch t.Tool {
 	case "delete_release":
 		return fmt.Sprintf("Delete %s permanently? The link %s stops working and the release cannot be restored.", name, v.URL),
 			"Yes, delete it"
 	case "remove_password":
 		return fmt.Sprintf("Remove the visitor password from %s? Anyone with the link %s can then open it.", name, v.URL),
 			"Yes, make it public"
-	default:
-		return fmt.Sprintf("Replace the content of %s with the new upload? The link %s stays the same and visitors see the new content at once.", name, v.URL),
-			"Yes, replace the content"
 	}
+	message = fmt.Sprintf("Replace the content of %s with the new upload? Visitors see the new content at once. "+
+		"Links stay under %s/%s/, but the exact page or file link can change.", name, a.s.baseURL, t.Token)
+	o := t.Options
+	if o.Password != nil {
+		message += " A new visitor password will be set."
+	}
+	if days := o.ExpiresInDays; days != nil {
+		switch *days {
+		case 0:
+			message += " It will never expire."
+		case 1:
+			message += " It will be deleted automatically in 1 day."
+		default:
+			message += fmt.Sprintf(" It will be deleted automatically in %d days.", *days)
+		}
+	}
+	// An empty label keeps the current one.
+	if o.Label != "" && o.Label != v.Label {
+		message += fmt.Sprintf(" The label becomes %q.", confirmLabel(o.Label))
+	}
+	return message, "Yes, replace the content"
+}
+
+// hasReplay reports whether this key already has an idempotency record that the
+// publisher would honour. An unreadable one counts: it cannot be published over.
+func (a *apiServer) hasReplay(keyID, key string) bool {
+	r, err := readReplay(a.replayPath(keyID, key))
+	if err != nil {
+		return !errors.Is(err, fs.ErrNotExist)
+	}
+	return time.Since(r.Created) <= replayLifetime
 }
 
 func (s *store) confirmationTarget(token, account string) (manifest, releaseConfirmation, string) {
@@ -229,7 +269,8 @@ func (s *store) confirmationTarget(token, account string) (manifest, releaseConf
 	return m, snapshot, ""
 }
 
-// mcpConfirm attaches the approved release state to the in-process request.
+// mcpConfirm attaches the approved release state, or the replay-only mode of a
+// retry, to the in-process request.
 // A non-nil result is a prompt, refusal, or lookup error.
 func (a *apiServer) mcpConfirm(ctx context.Context, t confirmTarget, digest func() [sha256.Size]byte) (context.Context, *mcp.CallToolResult) {
 	req, _ := ctx.Value(mcpCallKey{}).(*mcp.CallToolRequest)
@@ -243,7 +284,10 @@ func (a *apiServer) mcpConfirm(ctx context.Context, t confirmTarget, digest func
 	// Look the release up with the caller's account first: an unknown or
 	// other account's release is refused exactly as before, with no prompt.
 	v, snapshot, failure := a.s.confirmationTarget(t.Token, identity.Account)
-	if failure != "" && (t.Tool != "delete_release" || failure != "could not read release policy") {
+	// An unreadable policy does not stop a deletion, and waits for the replay
+	// lookup of an update: a retry is answered from its record.
+	unreadable := failure == "could not read release policy" && (t.Tool == "delete_release" || t.Key != "")
+	if failure != "" && !unreadable {
 		return ctx, mcpFailure(failure)
 	}
 	t.Release = snapshot
@@ -251,15 +295,33 @@ func (a *apiServer) mcpConfirm(ctx context.Context, t confirmTarget, digest func
 		t.Arguments = digest()
 	}
 	now := time.Now()
-	if answer, ok := req.Params.InputResponses[confirmInputID]; ok && a.confirmStateValid(identity, t, req.Params.RequestState, now) {
-		if r, _ := answer.(*mcp.ElicitResult); r != nil && r.Action == "accept" && r.Content["confirm"] == true {
-			return context.WithValue(ctx, releaseConfirmationKey{}, &snapshot), nil
+	answer, answered := req.Params.InputResponses[confirmInputID]
+	answered = answered && a.confirmStateValid(identity, t, req.Params.RequestState, now)
+	accepted := false
+	if answered {
+		r, _ := answer.(*mcp.ElicitResult)
+		accepted = r != nil && r.Action == "accept" && r.Content["confirm"] == true
+		if !accepted {
+			return ctx, mcpFailure("cancelled: the user did not confirm")
 		}
-		return ctx, mcpFailure("cancelled: the user did not confirm")
+	}
+	if t.Key != "" && a.hasReplay(identity.ID, t.Key) {
+		return context.WithValue(ctx, replayOnlyKey{}, true), nil
+	}
+	// Do not ask about an update that would be refused: the release has expired
+	// and no new expiry revives it.
+	if t.Key != "" && t.Options.ExpiresInDays == nil && v.expired(now) {
+		return ctx, mcpFailure("release not found")
+	}
+	if failure != "" && t.Tool != "delete_release" {
+		return ctx, mcpFailure(failure)
+	}
+	if accepted {
+		return context.WithValue(ctx, releaseConfirmationKey{}, &snapshot), nil
 	}
 	// First call, or an answer without a valid state for this exact action
 	// (expired, tampered, from another call or a restart): ask (again).
-	message, checkbox := confirmPrompt(t.Tool, v)
+	message, checkbox := a.confirmPrompt(t, v)
 	return ctx, &mcp.CallToolResult{
 		InputRequests: mcp.InputRequestMap{confirmInputID: &mcp.ElicitParams{Mode: "form", Message: message,
 			RequestedSchema: map[string]any{"type": "object", "required": []string{"confirm"},

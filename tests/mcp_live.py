@@ -49,6 +49,7 @@ import subprocess
 import lzma
 import tarfile
 import tempfile
+import time
 import unittest
 from urllib.parse import urlsplit
 import zipfile
@@ -337,15 +338,18 @@ class MCPLive(unittest.TestCase):
 
     # publish_limit is 30 publishes per key per hour and the whole suite
     # publishes more, so the lifecycle tests (24 and up) use their own key.
-    # Both keys are in the suite's account, so cleanup works with either.
+    # The tests from 90 up run after that one is used up and share a third key.
+    # All keys are in the suite's account, so cleanup works with any of them.
     def setUp(self):
         number = self._testMethodName.split("_")[1]
         if number.isdigit() and int(number) >= 24:
             cls = type(self)
-            if not getattr(cls, "lifecycle_key", None):
-                cls.lifecycle_key = cls.create_key(cls.tag + "-lifecycle")
+            # "later" keeps its own publish_limit budget (30 per key per hour).
+            role = "later" if int(number) >= 94 else "names" if int(number) >= 90 else "lifecycle"
+            if not getattr(cls, role + "_key", None):
+                setattr(cls, role + "_key", cls.create_key(cls.tag + "-" + role))
             main = cls.key
-            cls.key = cls.lifecycle_key
+            cls.key = getattr(cls, role + "_key")
             self.addCleanup(setattr, cls, "key", main)
 
     def test_01_initialize_and_initialized(self):
@@ -1487,6 +1491,64 @@ class MCPLive(unittest.TestCase):
         check(self.tool("list_releases", {})["count"] == before + 1,
               "publishing twice with the same key created a duplicate release")
 
+    def test_92_empty_arguments_are_refused(self):
+        view = self.publish(args=self.site_args(expires_in_days=1))
+        token = view["token"]
+        before = self.release_totals()["count"]
+        ticket = {"size": len(HTML), "sha256": hashlib.sha256(HTML).hexdigest(),
+                  "idempotency_key": secrets.token_urlsafe(24)}
+        calls = [("publish_files", self.site_args(), ("password", "token")),
+                 ("publish_archive", {"idempotency_key": secrets.token_urlsafe(24),
+                                      "archive_base64": "AAAA"}, ("password", "token")),
+                 ("begin_upload", ticket, ("password", "token", "filename")),
+                 ("upload_from_computer", {}, ("password", "token"))]
+        for tool, arguments, names in calls:
+            for name in names:
+                body = self.tool_error(tool, {**arguments, name: ""})
+                check(body["error"] == name + " is empty; omit it instead",
+                      "empty argument not refused: " + tool + " " + name)
+        # An invalid update is refused before the user is asked anything.
+        asked = self.confirm_call("publish_files", self.site_args(token=token, password=""))
+        check(asked.get("isError") is True and not asked.get("inputRequests"),
+              "an invalid update asked for confirmation")
+        check(self.release_totals()["count"] == before, "a refused call published something")
+        self.public_bytes(token, "index.html", HTML)
+
+    def test_93_retry_of_a_completed_update_is_not_asked(self):
+        def body(result):
+            check(result.get("resultType") == "complete", "a retry asked for confirmation")
+            return json.loads((result.get("content") or [{}])[0].get("text", "{}"))
+
+        token = self.publish(args=self.site_args(expires_in_days=1))["token"]
+        update = self.site_args(token=token)
+        accept = {"action": "accept", "content": {"confirm": True}}
+        asked = self.confirm_call("publish_files", update)
+        check(asked.get("resultType") == "input_required", "update in place was not confirmed")
+        done = body(self.confirm_call("publish_files", update, accept, asked["requestState"]))
+        retry = body(self.confirm_call("publish_files", update))
+        check(retry.get("token") == token and retry.get("updated_at") == done.get("updated_at"),
+              "retry did not return the recorded result")
+        other = dict(update, files=[{"path": "index.html", "text": "other"}])
+        check(body(self.confirm_call("publish_files", other)).get("error")
+              == "idempotency key was used with a different body",
+              "a changed retry was not refused")
+
+        page = b"<!doctype html><title>Retried ticket</title><p>" + secrets.token_hex(8).encode() + b"</p>"
+        args = {"token": token, "filename": "index.html", "size": len(page),
+                "sha256": hashlib.sha256(page).hexdigest(),
+                "idempotency_key": secrets.token_urlsafe(24)}
+        path = self.write_fixture("retried-ticket.html", page)
+        asked = self.confirm_call("begin_upload", args)
+        check(asked.get("resultType") == "input_required", "ticket update was not confirmed")
+        views = []
+        for answer in ((accept, asked["requestState"]), ()):  # the retry follows the first PUT
+            ticket = body(self.confirm_call("begin_upload", args, *answer))
+            status, _, raw = self.put_upload(ticket, path)
+            views.append(self.uploaded_release(status, raw, "retried ticket update"))
+        check(views[0].get("updated_at") == views[1].get("updated_at"),
+              "a retried ticket published again")
+        self.public_bytes(token, "index.html", page)
+
     def confirm_call(self, tool, arguments, answer=None, state=None):
         params = {"name": tool, "arguments": arguments}
         if answer is not None:
@@ -1664,6 +1726,112 @@ class MCPLive(unittest.TestCase):
         text = json.dumps(result)
         check(result.get("isError") is True and "1 MiB" in text and "/_api/" not in text,
               "large download was not refused inline-only")
+
+    @staticmethod
+    def global_header_tar(records):
+        """A tar.gz with a global PAX header; "git archive" writes one holding a comment."""
+        buffer = io.BytesIO()
+        with tarfile.open(fileobj=buffer, mode="w:gz", format=tarfile.PAX_FORMAT,
+                          pax_headers=records) as archive:
+            info = tarfile.TarInfo("index.html")
+            info.size, info.mode = len(HTML), 0o644
+            archive.addfile(info, io.BytesIO(HTML))
+        return buffer.getvalue()
+
+    def test_90_git_archive_comment_header(self):
+        comment = {"comment": "0123456789abcdef0123456789abcdef01234567"}
+        label = self.tag + "-git-archive"
+        self.release_labels.add(label)
+        view = self.publish("publish_archive", args={
+            "label": label, "idempotency_key": secrets.token_urlsafe(24),
+            "archive_base64": base64.b64encode(self.global_header_tar(comment)).decode()})
+        check(view.get("files") == 1, "tar with a comment header entry count mismatch")
+        self.public_bytes(view["token"], "index.html", HTML)
+        error = self.tool_error("publish_archive", {
+            "label": self.tag + "-global", "idempotency_key": secrets.token_urlsafe(24),
+            "archive_base64": base64.b64encode(
+                self.global_header_tar({**comment, "uname": "someone"})).decode()})
+        check(error["error"] == "unsafe archive entry", "other global header was not refused")
+
+    def test_91_names_ending_in_env(self):
+        # Serving of files stored before this rule is covered by a real-Caddy Go test.
+        for name in ("production.env", "conf.ENV/settings.txt"):
+            args = self.site_args()
+            args["files"].append({"path": name, "text": "synthetic"})
+            error = self.tool_error("publish_files", args)
+            check(error["error"] == "publisher refused artifact", "env name was not refused")
+        zipped = io.BytesIO()
+        with zipfile.ZipFile(zipped, "w") as archive:
+            archive.writestr("index.html", HTML)
+            archive.writestr("app.Env", "synthetic")
+        error = self.tool_error("publish_archive", {
+            "label": self.tag + "-env-zip", "idempotency_key": secrets.token_urlsafe(24),
+            "archive_base64": base64.b64encode(zipped.getvalue()).decode()})
+        check(error["error"] == "publisher refused artifact", "env name in a ZIP was not refused")
+        self.tool_error("begin_upload", {
+            "size": 1, "sha256": "0" * 64, "label": self.tag + "-env-upload",
+            "idempotency_key": secrets.token_urlsafe(24), "filename": "production.env"})
+        args = self.site_args()
+        args["files"] += [{"path": name, "text": name}
+                          for name in ("environment.js", "my.env.js", "env")]
+        view = self.publish(args=args)
+        for name in ("environment.js", "my.env.js", "env"):
+            self.public_bytes(view["token"], name, name.encode())
+
+    def test_94_revoking_a_key_stops_its_running_upload(self):
+        # One publish attempt. The key's own label is revoked here.
+        label = self.tag + "-revoked-upload"
+        key = self.create_key(label)
+        data = b"revoked while uploading " * 4096
+        main, type(self).key = self.key, key
+        try:
+            ticket = self.begin_upload(len(data), hashlib.sha256(data).hexdigest(), filename="revoked.bin")
+        finally:
+            type(self).key = main
+        before = self.release_totals()["count"]
+        header = self.work / "revoked-upload.headers"
+        private_write(header, ("Authorization: Bearer " + self.ticket_secret(ticket) + "\n").encode())
+        args = ["curl", "-q", "--silent", "--max-time", "190", "--request", "PUT",
+                "--header", "@" + str(header), "--upload-file", "-", "--write-out", "\n%{http_code}"]
+        if RESOLVE:
+            args += ["--resolve", RESOLVE]
+        upload = subprocess.Popen(args + [BASE + "/_upload"], stdin=subprocess.PIPE,
+                                  stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        try:
+            upload.stdin.write(data[:len(data) // 2])
+            upload.stdin.flush()
+            time.sleep(1)  # the server has accepted the ticket and waits for the rest
+            self.command(["token", "revoke", label], "fixture credential revocation failed")
+            out, _ = upload.communicate(data[len(data) // 2:], timeout=200)
+        finally:
+            upload.kill()
+            upload.wait()
+        body, _, status = out.rpartition(b"\n")
+        check(status == b"401", "a revoked key's running upload was not refused")
+        error = json.loads(body)
+        check(error.get("error") == "the agent key was revoked or expired before publishing; this call published nothing"
+              and error.get("hint"), "revoked upload error mismatch")
+        check(self.release_totals()["count"] == before, "a revoked key published")
+
+    def test_98_ipv6_network_shares_the_failed_key_limit(self):
+        def bad_key(address):
+            status, _, _ = self.request("/mcp", "POST", body=b"{}", key="wrong-key", headers={
+                "Content-Type": "application/json", "X-Forwarded-For": address})
+            return status
+
+        first, second = ("2001:db8:%x:%x:" % (secrets.randbelow(65536), n) for n in (1, 2))
+        # A 429 for an untouched network means the service counts the peer, not
+        # the header, and earlier tests spent its limit.
+        untrusted = "X-Forwarded-For is not trusted here (direct mode)"
+        for n in range(1, 11):
+            status = bad_key(first + ":%x" % n)
+            if status == 429:
+                self.skipTest(untrusted)
+            check(status == 401, "bad key was not rejected")
+        if bad_key(second + ":1") == 429:
+            self.skipTest(untrusted)
+        check(bad_key(first + "ffff::1") == 429, "one /64 did not share the failed-key limit")
+
 
 if __name__ == "__main__":
     program = unittest.main(testRunner=SafeRunner(verbosity=2), exit=False)

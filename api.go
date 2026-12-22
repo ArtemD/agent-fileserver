@@ -77,6 +77,8 @@ type apiServer struct {
 	uploadSlot        chan struct{}
 	// persistReplay is writeReplay; tests replace it to fail one write.
 	persistReplay func(string, apiReplay) (bool, error)
+	// keyActive is tokens.Active; tests replace it to revoke between checks.
+	keyActive func(id string, now time.Time) bool
 }
 type apiReplay struct {
 	Created      time.Time   `json:"created"`
@@ -127,6 +129,7 @@ func newAPIServer(s *store, tokens *tokenStore, cfg apiConfig) (*apiServer, erro
 	}
 	a := &apiServer{s: s, tokens: tokens, cfg: cfg, incoming: filepath.Join(s.root, "incoming"), state: filepath.Join(s.root, "api-state"), job: make(chan struct{}, 1), rates: map[string]apiRate{}}
 	a.persistReplay = a.writeReplay
+	a.keyActive = tokens.Active
 	a.bcryptJobs = make(chan struct{}, 4)
 	a.tickets = make(map[[32]byte]uploadTicket)
 	a.uploadSlot = make(chan struct{}, 1)
@@ -167,7 +170,7 @@ func (a *apiServer) cleanupIncoming(now time.Time) error {
 	}
 	for _, e := range es {
 		name := e.Name()
-		if !strings.HasPrefix(name, "api-upload-") && !strings.HasPrefix(name, "api-extract-") {
+		if !incomingLeftover(name, e.Type()) {
 			continue
 		}
 		st, err := e.Info()
@@ -182,7 +185,7 @@ func (a *apiServer) cleanupIncoming(now time.Time) error {
 			if e.IsDir() {
 				removeStage(p)
 			} else if err = os.Remove(p); err != nil && !errors.Is(err, os.ErrNotExist) {
-				return err
+				auditLine("recover", 500, "", "", "could not remove a crash leftover")
 			}
 		}
 	}
@@ -214,13 +217,24 @@ func (a *apiServer) cleanupReplays(now time.Time) error {
 		} else {
 			continue
 		}
-		if now.Sub(when) > 24*time.Hour {
+		if now.Sub(when) > replayLifetime {
 			if err = os.Remove(p); err != nil {
 				return err
 			}
 		}
 	}
 	return nil
+}
+
+var errKeyInactive = errors.New("agent key is no longer active")
+
+// replayLifetime is how long an idempotency record answers retries.
+const replayLifetime = 24 * time.Hour
+
+// replayPath is the record of one key ID's idempotency key.
+func (a *apiServer) replayPath(keyID, key string) string {
+	kh := sha256.Sum256([]byte(keyID + "\x00" + key))
+	return filepath.Join(a.state, hex.EncodeToString(kh[:])+".json")
 }
 func isReplayFilename(n string) bool {
 	if len(n) != 69 || !strings.HasSuffix(n, ".json") {
@@ -330,6 +344,17 @@ func clientIP(r *http.Request) string {
 		return "unknown"
 	}
 	return ip.Unmap().String()
+}
+
+// rateIP is what the per-client rate limits count. One IPv6 client normally
+// controls a whole /64 network, so that is its unit; IPv4 stays per address.
+func rateIP(r *http.Request) string {
+	ip, e := netip.ParseAddr(clientIP(r))
+	if e != nil || !ip.Is6() {
+		return clientIP(r)
+	}
+	network, _ := ip.Prefix(64) // drops any zone
+	return network.String()
 }
 
 type apiResponse struct {
@@ -448,7 +473,7 @@ func (a *apiServer) ServeHTTP(out http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Authenticate before inspecting paths or reading any request body.
-	key := "auth:" + clientIP(r)
+	key := "auth:" + rateIP(r)
 	raw := managementKey(r)
 	var identity agentIdentity
 	var err error
@@ -697,12 +722,15 @@ func (a *apiServer) expiry(w http.ResponseWriter, r *http.Request, id string, m 
 // checkLifecycle validates the update target and expiry of a publish before
 // any bytes are processed.
 // An update target of another account is "release not found", like an unknown one.
-func (a *apiServer) checkLifecycle(meta uploadMetadata, account string) (int, string) {
+func (a *apiServer) checkLifecycle(meta uploadMetadata, account string, retry bool) (int, string) {
 	if meta.Token != "" {
 		if !validToken(meta.Token) {
 			return 400, "invalid release token"
 		}
-		if m, e := a.s.info(meta.Token); e != nil || m.account() != account {
+		// An expired release is gone unless the update gives a new expiry. A
+		// retry may only be answered from its record, so it passes.
+		if m, e := a.s.info(meta.Token); e != nil || m.account() != account ||
+			!retry && meta.ExpiresInDays == nil && m.expired(time.Now()) {
 			return 404, "release not found"
 		}
 	}
@@ -957,7 +985,8 @@ func (a *apiServer) upload(w http.ResponseWriter, r *http.Request, id string, id
 		apiError(w, 400, id, "invalid viewer password")
 		return
 	}
-	if status, msg := a.checkLifecycle(meta, identity.Account); status != 0 {
+	replayOnly, _ := ctx.Value(replayOnlyKey{}).(bool)
+	if status, msg := a.checkLifecycle(meta, identity.Account, replayOnly || a.hasReplay(identity.ID, key)); status != 0 {
 		apiError(w, status, id, msg)
 		return
 	}
@@ -1000,7 +1029,7 @@ func (a *apiServer) upload(w http.ResponseWriter, r *http.Request, id string, id
 		return
 	}
 	confirmation, _ := ctx.Value(releaseConfirmationKey{}).(*releaseConfirmation)
-	a.publishSpool(ctx, w, id, identity, key, meta, policy, f, hex.EncodeToString(h.Sum(nil)), limits, confirmation)
+	a.publishSpool(ctx, w, id, identity, key, meta, policy, f, hex.EncodeToString(h.Sum(nil)), limits, confirmation, replayOnly)
 }
 
 // spoolDigest starts the idempotency digest: canonical metadata without the
@@ -1017,11 +1046,21 @@ func spoolDigest(meta uploadMetadata) hash.Hash {
 // publishSpool turns a fully received private spool into a release: the
 // idempotency record, extraction, publisher validation and activation are the
 // same for MCP publishes and ticket uploads. The caller holds the publisher slot.
-func (a *apiServer) publishSpool(ctx context.Context, w http.ResponseWriter, id string, identity agentIdentity, key string, meta uploadMetadata, policy accessPolicy, f *os.File, digest string, limits apiConfig, confirmation *releaseConfirmation) {
-	kh := sha256.Sum256([]byte(identity.ID + "\x00" + key))
-	rp := filepath.Join(a.state, hex.EncodeToString(kh[:])+".json")
+// With replayOnly it only answers from the record and never publishes.
+// The key is checked again here and just before activation: a revocation that
+// completes before that last registry read starts prevents activation.
+func (a *apiServer) publishSpool(ctx context.Context, w http.ResponseWriter, id string, identity agentIdentity, key string, meta uploadMetadata, policy accessPolicy, f *os.File, digest string, limits apiConfig, confirmation *releaseConfirmation, replayOnly bool) {
+	refuseKey := func() {
+		w.Header().Set("WWW-Authenticate", "Bearer")
+		apiError(w, 401, id, "the agent key was revoked or expired before publishing; this call published nothing")
+	}
+	if !a.keyActive(identity.ID, time.Now()) {
+		refuseKey()
+		return
+	}
+	rp := a.replayPath(identity.ID, key)
 	old, e := readReplay(rp)
-	if e == nil && time.Since(old.Created) <= 24*time.Hour {
+	if e == nil && time.Since(old.Created) <= replayLifetime {
 		if rw, ok := w.(*apiResponse); ok && validToken(old.Release.Token) {
 			rw.release = old.Release.Token
 		}
@@ -1054,6 +1093,10 @@ func (a *apiServer) publishSpool(ctx context.Context, w http.ResponseWriter, id 
 		apiJSON(w, 201, view)
 		return
 	}
+	if replayOnly { // Missing, expired or unreadable by now.
+		apiError(w, 409, id, "the earlier result of this publish is not available; this retry changed nothing")
+		return
+	}
 	if e != nil && !errors.Is(e, os.ErrNotExist) {
 		if rw, ok := w.(*apiResponse); ok {
 			rw.ambiguous = true
@@ -1063,7 +1106,7 @@ func (a *apiServer) publishSpool(ctx context.Context, w http.ResponseWriter, id 
 	}
 	// The target of an update must exist before extraction (it may have been
 	// deleted since begin_upload), and the expiry must be valid.
-	if status, msg := a.checkLifecycle(meta, identity.Account); status != 0 {
+	if status, msg := a.checkLifecycle(meta, identity.Account, false); status != 0 {
 		apiError(w, status, id, msg)
 		return
 	}
@@ -1117,6 +1160,10 @@ func (a *apiServer) publishSpool(ctx context.Context, w http.ResponseWriter, id 
 	var intentErr error
 	opts := releaseOptions{Label: meta.Label, SPA: meta.SPA, Policy: &policy, Replace: meta.Token, Owner: identity.Account,
 		Confirmation: confirmation, BeforeActivate: func() error {
+			// Before the record: a refused attempt leaves the key usable.
+			if !a.keyActive(identity.ID, time.Now()) {
+				return errKeyInactive
+			}
 			intentMayExist, intentErr = a.persistReplay(rp, record)
 			return intentErr
 		}}
@@ -1129,6 +1176,8 @@ func (a *apiServer) publishSpool(ctx context.Context, w http.ResponseWriter, id 
 	m, _, e := a.s.publishRelease(ctx, source, opts)
 	if e != nil && !intentMayExist { // Certainly nothing was published or recorded.
 		switch {
+		case errors.Is(e, errKeyInactive):
+			refuseKey()
 		case errors.Is(e, errConfirmationChanged):
 			apiError(w, 409, id, "release changed since confirmation")
 		case intentErr != nil:
@@ -1323,7 +1372,7 @@ func (a *apiServer) authorize(w http.ResponseWriter, r *http.Request, id string)
 		return
 	}
 	if p.Protected {
-		key := "viewer-guess:" + clientIP(r) + ":" + token
+		key := "viewer-guess:" + rateIP(r) + ":" + token
 		username, password, basicOK := "", "", false
 		if len(r.Header.Get("Authorization")) <= 1024 {
 			username, password, basicOK = r.BasicAuth()

@@ -89,7 +89,29 @@ fields, conditional rules and examples.
 
 <!-- END generated:tools -->
 
+## Revoked keys
+
+A revoked or expired key is refused on its next request. A publish that was
+already accepted is checked again when its bytes are in and once more just
+before activation, for new releases, updates and ticket uploads. If the key is
+no longer usable, or the key registry cannot be read, nothing is activated: a
+tool call returns an error result and a ticket `PUT` answers 401, both with
+`the agent key was revoked or expired before publishing; this call published
+nothing`. No attempt is recorded, so the `idempotency_key` stays usable for
+that key. The guarantee: a revocation that completes before the last read of
+the registry starts prevents activation. A later one does not undo a release;
+delete it with a working key of the same account.
+
 ## Publishing
+
+**Leave out what you do not want to set.** An omitted argument and an empty
+string are different: `"password": ""`, `"token": ""` and, in `begin_upload`,
+`"filename": ""` are refused, so that an unset variable cannot publish a
+release publicly or create a second one. The errors are `password is empty; omit
+it instead`, `token is empty; omit it instead` and `filename is empty; omit it
+instead`; nothing is published or changed. This also applies to
+`upload_from_computer`. `null` is refused for every argument, and an empty
+`label` is valid.
 
 The host supplies actual content in tool arguments. For a few files:
 
@@ -128,6 +150,11 @@ layout: a flat site, or one wrapper directory that is unwrapped once (a lone
 file becomes a single-file release). One leading `./` is accepted, so
 `tar -C dist -czf site.tar.gz .` works. xz, zstd, bzip2, 7z, rar, lzip and lz4
 are recognised and refused as `unsupported archive format`, naming the format.
+A tar made by `git archive` works: its global header, which holds only a
+comment, is ignored. A global header with any other record is refused as
+`unsafe archive entry`. Dotfiles such as `.gitignore` are still refused, so mark
+them `export-ignore` or leave them out. Names ending in `.env`, in any letter
+case, are refused for files and directories by every publish route.
 
 Pick compression by content. Text-heavy sites (HTML, CSS, JS, SVG, JSON):
 tar.gz or ZIP. Already-compressed files (video, images, audio, PDF, fonts):
@@ -180,7 +207,7 @@ What is kept and what is replaced:
 | `created_at` | Kept. `updated_at` is set to the time of the update |
 | `label` | Replaced when given; an empty or omitted label keeps the current one |
 | Access policy | Omitted `password` keeps the current policy, public or protected. A `password` sets a new visitor password. Only `remove_password` makes a protected release public |
-| `expires_at` | Omitted `expires_in_days` keeps the current expiry; a value sets a new one (see [Expiry](#expiry)) |
+| `expires_at` | Omitted `expires_in_days` keeps the current expiry; a value sets a new one. An expired release needs a value (see [Expiry](#expiry)) |
 | `spa` | Applies to the new content; the default is `false`, so repeat `"spa": true` |
 
 A single-file release is served at `/TOKEN/NAME`, so the `url` includes the file
@@ -205,7 +232,9 @@ destructive (`destructiveHint`), so a client may ask before it runs them.
 An unknown or deleted token, or another account's, returns `release not found` (404), and a malformed
 one `invalid release token` (400). Both are checked before any bytes are
 processed, so a wrong token costs nothing. `begin_upload` checks the token when
-it mints the ticket, and the `PUT` checks it again.
+it mints the ticket, and the `PUT` checks it again. A release that has expired
+but is not swept yet is gone for an update too, unless the update gives
+`expires_in_days` (see [Expiry](#expiry)).
 
 ## Expiry
 
@@ -218,6 +247,15 @@ Releases are deleted automatically. `publish_files`, `publish_archive` and
 - `0`: the release never expires.
 - `1` to `3650`: deleted that many days from now.
 - Omitted on an update: the current `expires_at` is kept.
+
+A release is expired from the instant of `expires_at`. Updating it then needs
+`expires_in_days`, which revives it (`0` for never). Without it
+`publish_files`, `publish_archive`, `begin_upload`, `upload_from_computer` and
+the ticket `PUT` answer `release not found`, before any confirmation prompt,
+and change nothing. The rule is checked again under the publish lock, so a
+release that expires while an upload runs stays unchanged. An exact retry of an
+update that already completed still returns its result. `set_expiry` also
+revives a release that has not been swept yet.
 
 Every release view (`list_releases`, `release_info`, publish results) has
 `expires_at`, an RFC 3339 UTC time, or `null` for never. After an in-place update
@@ -261,7 +299,7 @@ sends the raw bytes with a single `PUT`.
 | `size` | integer, required | Exact byte length, 1 to the upload maximum |
 | `sha256` | string, required | 64 lowercase hex characters of the file's SHA-256 |
 | `idempotency_key` | string, required | 16–128 characters of `[A-Za-z0-9_-]`, as for the publish tools |
-| `filename` | string, optional | Publish the bytes as one file of any type with this name, served with its content type (`index.html` makes a one-page website at the release root) (no `/`, no leading `.`, at most 255 bytes). Without it the bytes must be a ZIP, tar or tar.gz site archive, with the same rules as `publish_archive` |
+| `filename` | string, optional, not empty | Publish the bytes as one file of any type with this name, served with its content type (`index.html` makes a one-page website at the release root) (no `/`, no leading `.`, at most 255 bytes). Without it the bytes must be a ZIP, tar or tar.gz site archive, with the same rules as `publish_archive` |
 | `label` | string, optional | At most 200 characters |
 | `spa` | boolean, optional | Archives only; not allowed with `filename` |
 | `password` | string, optional | Visitor password, 8–72 UTF-8 bytes; the release is public without it |
@@ -301,7 +339,9 @@ Ticket rules:
 - Present it before `expires_at` ([ticket lifetime](#limits-and-real-client-testing)). It is single use: the first `PUT`
   that presents it consumes it, whatever the outcome.
 - At most 8 unused tickets exist at once; `begin_upload` returns an error when full.
-- It belongs to the key that minted it; revoking that key invalidates its tickets.
+- It belongs to the key that minted it; revoking that key invalidates its
+  tickets, including an upload that is already running (see
+  [Revoked keys](#revoked-keys)).
 - Accepted only on `/_upload` and only in `Authorization: Bearer`, never in
   `X-Auth-Token` or the URL. Management keys are refused on `/_upload`; tickets
   are refused on `/mcp`.
@@ -324,13 +364,13 @@ settings, even if the host later sends different tool inputs.
 |---|---|
 | 201 | Published or updated; the body is the release JSON |
 | 400 | Body shorter than declared, SHA-256 mismatch, `unsafe archive entry`, `unsupported archive format` or `malformed archive` (see Errors), or `Content-Length` differs from the declared size |
-| 401 | Ticket missing, unknown, used, expired or revoked, or a management key was sent (`WWW-Authenticate: Bearer`) |
+| 401 | Ticket missing, unknown, used, expired or revoked, a management key was sent, or the key was revoked or expired during the upload (`WWW-Authenticate: Bearer`) |
 | 404 | Another path, a query string, or an update whose `token` release no longer exists (`release not found`) |
 | 405 | Method other than `PUT` or `OPTIONS` |
 | 409 | Idempotency conflict, earlier outcome ambiguous, or `release changed since confirmation` |
 | 413 | `Content-Length` larger than declared, or archive limits (size, extracted size, entries) exceeded |
 | 422 | `publisher refused artifact` (hidden files, secrets, links, …), or `spa` without a root `index.html` |
-| 429 | Another upload in progress, too many bad tickets from this IP (10/minute, shared with `/mcp`), or the publish rate limit (30/hour/key) |
+| 429 | Another upload in progress, too many bad tickets from this IP (10/minute, shared with `/mcp`; IPv6 clients are counted by /64 network), or the publish rate limit (30/hour/key) |
 | 507 | Not enough free disk |
 
 CORS on `/_upload`: the upload panel runs in an iframe on an origin the chat host
@@ -468,13 +508,23 @@ The model chooses tool arguments, so text it reads could talk it into these;
 a confirmation can only come from the user.
 
 They are asked only when the request uses MCP **2026-07-28** and its `_meta`
-client capabilities declare form elicitation (as Claude does). Then:
+client capabilities declare form elicitation (as Claude does). The arguments
+of an update are checked first, including the base64 encoding, the
+`publish_files` paths and the decoded size limits, so a call with such an error
+is refused without a prompt. The content itself is checked after the answer, when
+it is unpacked: an archive that cannot be read, a file the publisher refuses or
+`spa` without a root `index.html` can still fail a confirmed update, which then
+changes nothing. Then:
 
 1. The server checks the token against the caller's account first. An unknown
    or other account's release is still `release not found`, with no prompt.
 2. The tool returns `resultType: "input_required"` with one form elicitation,
    `confirm`, and a `requestState`. The message names the action, the release
-   label and its URL. The form has one required checkbox, `confirm`.
+   label and its URL. For an update it also says when a new visitor password
+   (never its value), a new expiry or a new label will be set, and that links
+   stay under `/TOKEN/` while the exact page or file link can change. The form
+   has one required checkbox, `confirm`. A retry of an update is
+   [not asked about](#retries-of-an-update-are-not-asked-about).
 3. The client shows the form and retries the same call with
    `inputResponses.confirm` and the `requestState`. The action runs only for
    `{"action": "accept", "content": {"confirm": true}}`. `decline`, `cancel`
@@ -493,6 +543,29 @@ changes between acceptance and the write, the tool reports
 `release changed since confirmation`. A ticket upload reports the same error
 with HTTP 409. Call `begin_upload` again with the same arguments and idempotency
 key, complete the fresh confirmation, then use the new ticket.
+
+### Retries of an update are not asked about
+
+An update whose `idempotency_key` already has a record for this key, younger
+than 24 hours and in any state, is a retry: a question would be misleading, as
+the update may already be live. It runs without a prompt and can never publish.
+It returns the recorded result or an error:
+
+| Record | Result |
+|---|---|
+| Different bytes, options or password | `idempotency key was used with a different body` |
+| The earlier attempt did not finish | `previous publish outcome is ambiguous; list your uploads before retrying` |
+| Finished, and the release is gone | `release not found`; `original release is no longer active` at a ticket's `PUT` |
+| Finished, and the access policy cannot be read | `could not read release policy` |
+| Finished | The release as it is now |
+| Expired or unreadable by the time it is used | `the earlier result of this publish is not available; this retry changed nothing` |
+
+`begin_upload` still returns a ticket for a retry, and the answer comes from its
+`PUT`. The arguments and the release are checked first, and a valid `decline` is
+still answered with `cancelled: the user did not confirm`. An expired record
+counts for nothing: the user is asked. To publish something new, use a new
+`idempotency_key`. The server decides this mode alone; no argument or header
+requests it.
 
 New releases, `set_password`, `reset_password` and `set_expiry` run immediately.
 Clients that do not declare elicitation, and all earlier protocol versions,
@@ -552,7 +625,8 @@ Lifecycle errors, none of which changes anything:
   release. Leave it out to publish a new release.
 - `release not found` (404): no active release of your account has this token,
   because it was deleted or expired, or it belongs to another account (the two
-  are answered the same). Publish again without `token`.
+  are answered the same). Publish again without `token`. If `list_releases`
+  still shows your release, it has expired: update it with `expires_in_days`.
 - `expires_in_days must be an integer from 0 to 3650` (400): on a publish,
   `begin_upload` or `set_expiry`. Use `0` for never.
 - `invalid set_expiry arguments`: `set_expiry` takes exactly `token` and

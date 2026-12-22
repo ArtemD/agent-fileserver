@@ -176,10 +176,21 @@ func runManagement(args []string, stdout, stderr io.Writer) error {
 		if cfg.DefaultExpiryDays, err = envExpiryDays("FSERVER_DEFAULT_EXPIRY_DAYS"); err != nil {
 			return err
 		}
+		// One service per data directory, taken before anything is removed.
+		lock, err := lockDataDirectory(s)
+		if err != nil {
+			return err
+		}
+		defer lock.Close()
+		// A service from before the lock holds none, but shares the socket.
+		if err = removeStaleSocket(*socket); err != nil {
+			return err
+		}
 		handler, err := newAPIServer(s, t, cfg)
 		if err != nil {
 			return err
 		}
+		removeLeftovers(s, handler.incoming)
 		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
 		defer stop()
 		go handler.runExpirySweeper(ctx, expirySweepInterval)

@@ -103,6 +103,16 @@ manifest: expired releases are deleted, each unreadable one is reported and
 kept, listing and `migrate-policies` still fail, and an unlistable `public/`
 fails the whole sweep.
 
+`recovery_test.go` covers the start of `serve`: every kind of crash leftover is
+removed, including read-only trees; unknown names, wrong types and links are
+kept and links are never followed; a failed removal is logged and the rest
+still removed; and real processes show that a second service on the same data
+is refused, that the admin commands and health check work beside the first, and
+that the lock is free after a kill or a stop. It also checks that a live socket
+of a service without the lock is refused before anything is removed.
+`TestAPICleanupOnlyOwnedStaleFilesAndReplayExpiry` in `api_test.go` covers the
+same names in the age-based cleanup.
+
 `hint_test.go` checks that the upload hints name every argument and that
 `publish_files` reports bad base64, cancellation and a staging failure apart.
 
@@ -132,6 +142,41 @@ found` without a prompt; and the official Go SDK client with an elicitation
 handler completes (accept) or refuses (decline) the flow end to end. It also
 checks that an owner can confirm deletion when the release's private access
 policy is missing or malformed.
+
+`arguments_test.go` covers the publishing arguments: every publish tool refuses
+an empty `password`, `token` or `filename` and `null`, changing nothing; omitted
+arguments and an empty `label` keep their meaning; an invalid update never
+shows a confirmation prompt; and idempotency records written by 0.10.2 still
+replay. `mcp_live.py` repeats the empty-value refusals through Caddy, and
+`tests/ui_upload.test.mjs` checks that the panel leaves empty options out.
+
+`retry_test.go` covers retries of an update in place: a completed one returns
+its result without a prompt, and every other record state (different body or
+password, pending, unreadable policy or record, deleted release, and a record
+removed or expired before a ticket's `PUT`) is an error that leaves every file,
+record and ticket as it was, for `publish_files`, `publish_archive` and
+`begin_upload`. It also checks that a valid decline is still a decline, that no
+argument or header requests replay-only mode, that clients without elicitation
+behave as before, and what the prompt says. `mcp_live.py` repeats a completed
+update through Caddy.
+
+`revoke_test.go` covers keys that stop working after a publish was accepted:
+revoked, expired or with an unreadable registry, before the publisher starts or
+just before activation, for new releases and updates through all three publish
+paths. Nothing is activated or recorded and the same idempotency key works once
+the key does. `mcp_live.py` revokes a key while its ticket upload is running.
+
+`expired_test.go` covers updates of expired releases: refused without
+`expires_in_days` before any prompt or ticket by every publish tool and the
+panel, revived with it, checked again at `PUT` and under the publish lock, with
+retries of completed updates still answered. It is Go-only: no tool can make a
+release expire sooner than a day, so the live test cannot set one up.
+
+`rate_test.go` covers what the per-client limits count: an IPv6 /64 as one
+client, IPv4 and IPv4-mapped addresses singly, for failed keys, failed tickets
+and visitor passwords. `mcp_live.py` shows the failed-key limit shared within a
+/64; it needs proxy mode, where `X-Forwarded-For` from the frontend is trusted,
+and is skipped otherwise.
 
 `ui_test.go` covers the MCP Apps side: the three `ui://agent-fileserver/*`
 resources (MIME type `text/html;profile=mcp-app`, `_meta.ui` with
@@ -191,6 +236,11 @@ neither Caddy's runtime log nor the access log.
 Caddy determined: from `X-Forwarded-For` in proxy mode, the peer in direct
 mode.
 
+`security_test.go` runs both Caddyfiles over stored files too: paths ending in
+`.env`, also in mixed case or percent-encoded, answer 404, and ordinary files
+and the SPA fallback are still served. `archive_test.go` makes tar and tar.gz
+files with `git archive` and skips those cases without git.
+
 Run that command on Linux; the image contains a Linux executable. Without the
 variable only these external-binary tests skip. `download_snapshot_test.go`
 checks deletion and replacement at the first response byte, cancelled downloads
@@ -225,7 +275,9 @@ list, read, change or delete them. Shared helper: `tests/mcp_fixture.py`.
 - `container_sandbox.py` inspects the running containers: non-root users,
   read-only root filesystems, dropped capabilities, no-new-privileges, the API
   has no network and a read-only key registry, Caddy mounts only public bytes
-  read-only, both are healthy and restart automatically. `FSERVER_TEST_COMPOSE`
+  read-only, both are healthy and restart automatically. It also plants crash
+  leftovers, shows that a second service on the same data is refused and
+  removes nothing, and restarts `api` to see them removed. `FSERVER_TEST_COMPOSE`
   overrides the compose command (for example `docker compose -p NAME`).
 - `http_acceptance.py` checks static MIME, compression, caching (public
   releases are `public, no-cache` with an ETag) and ranges, SPA/404,

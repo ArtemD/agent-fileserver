@@ -196,6 +196,17 @@ const tests = {
     await finish(t);
   },
 
+  "empty options are left out of begin_upload": async () => {
+    const t = await setup({ options: { label: "", password: "", token: "" } });
+    const f = t.panel.frame;
+    await pick(t, makeFile("site.zip", zipBytes));
+    assert.match(await text(f), /Public on the internet/);
+    await publishBtn(f).click();
+    await f.waitForSelector("#result");
+    assert.deepEqual(Object.keys(t.begins[0].args).sort(), ["idempotency_key", "sha256", "size"]);
+    await finish(t);
+  },
+
   "Publish as one file sends filename; archive-looking names are case-insensitive": async () => {
     const t = await setup();
     const f = t.panel.frame;

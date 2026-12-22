@@ -126,7 +126,10 @@ Upgrading from an older version: see
 another account: create a new key in the target account. Releases stay in the
 account that published them, also after all its keys are revoked.
 
-Revocation is effective on the next request; no restart. The running API mounts
+Revocation is effective on the next request; no restart. A publish in progress is
+checked again just before it goes live and is refused if the key is no longer
+valid. A release that is already live stays; delete it with another key of the
+same account. The running API mounts
 the key registry read-only, so a compromised service cannot mint keys.
 
 ## Layout
@@ -211,6 +214,19 @@ docker compose logs -f caddy              # Caddy's own errors, keys redacted
 sudo tail -F logs/access.json             # every request, keys redacted
 ```
 
+## Restarts after a crash
+
+At start the service removes what an interrupted publish, update, upload or
+delete left in `data/staging/` and `data/incoming/` (see
+[crash recovery](ARCHITECTURE.md#crash-recovery)). Other files there are kept.
+If something cannot be removed, the service still starts and
+`docker compose logs api` shows a line with `"operation":"recover"`; check the
+ownership of those two directories (UID 10001).
+
+Run one service per data directory. A second one exits with `another
+agent-fileserver service is using this data directory`: stop the other stack
+first.
+
 ## Upgrades
 
 Do every upgrade, by hand or by an agent, in this order:
@@ -269,6 +285,47 @@ new domain from the first response; no migration runs and no manifest is
 rewritten. Links already handed out on the old domain keep working only while
 that hostname still reaches this server, so keep it pointed here (or redirect
 it) until those links have aged out.
+
+**Upgrading to the release with stricter publishing (0.11.0):** data and keys
+keep their format. Back up and upgrade as usual, and tell the owners of
+publishing clients what changes.
+
+- **Empty arguments.** An empty `password`, `token` or `filename` is refused; it
+  used to count as omitted. Make scripts and prompts leave the argument out.
+  Before that, look in `list_releases` for releases that an unset variable
+  published without a password or twice. To check: `publish_files` with
+  `"password": ""` answers `password is empty; omit it instead`.
+
+- **Names ending in `.env`.** Files and directories such as `production.env`, in
+  any letter case, can no longer be published, and existing ones answer 404.
+  They stay on disk and in `download_release`. Before upgrading, list them; this
+  prints only paths:
+
+  ```sh
+  DATA=./data   # your FSERVER_DATA_DIR
+  sudo find "$DATA/public" -iname '*.env'
+  ```
+
+  The directory after `public/` is the release token, part of the link, so keep
+  the output private. Treat a real secret in such a file as exposed and replace
+  the secret. Then update the release with clean content or delete it. After the
+  upgrade, check that one of the listed URLs answers 404.
+
+- **One service per data directory.** The service locks its data directory and
+  removes crash leftovers from `data/staging/` and `data/incoming/` at start.
+  Older versions do not take the lock, so stop any other stack or `serve` process
+  on the same data first; the upgrade command stops the old containers itself. To
+  check: `docker compose ps` shows both services healthy, and `docker compose logs
+  api` has no line with `"operation":"recover"`. The lock leaves nothing on disk,
+  and removed leftovers were never part of a release.
+
+- **Updates of expired releases.** They answer `release not found` unless the
+  update gives `expires_in_days` (`0` = never). Clients that update releases past
+  their expiry must pass it.
+
+To roll back, check out the previous tag and rebuild as usual. An older version
+serves stored `.env` names again: first repeat the `find` command and delete,
+replace or password-protect those releases.
 
 **Upgrading to the release with redacted container logs (0.10.1):** before
 this release, Caddy's container log (`docker compose logs caddy`) could record

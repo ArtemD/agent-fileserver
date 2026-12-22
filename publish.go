@@ -61,7 +61,10 @@ func (m manifest) expired(now time.Time) bool {
 	return m.ExpiresAt != nil && !now.Before(*m.ExpiresAt)
 }
 
-type store struct{ root, public, staging, manifests, trash, policies, baseURL string }
+type store struct {
+	root, public, staging, manifests, trash, policies, baseURL string
+	syncDir                                                    func(string) error // replaced in tests
+}
 
 func newStore(root, base string) (*store, error) {
 	if root == "" {
@@ -78,7 +81,7 @@ func newStore(root, base string) (*store, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &store{root: root, public: filepath.Join(root, "public"), staging: filepath.Join(root, "staging"), manifests: filepath.Join(root, "manifests"), trash: filepath.Join(root, "trash"), policies: filepath.Join(root, "policies"), baseURL: strings.TrimRight(u.String(), "/")}
+	s := &store{root: root, public: filepath.Join(root, "public"), staging: filepath.Join(root, "staging"), manifests: filepath.Join(root, "manifests"), trash: filepath.Join(root, "trash"), policies: filepath.Join(root, "policies"), baseURL: strings.TrimRight(u.String(), "/"), syncDir: syncDir}
 	if err = mkdirPrivateTree(root, 0755); err != nil {
 		return nil, err
 	}
@@ -221,7 +224,7 @@ func validateName(name string, isDir bool) error {
 		switch strings.ToLower(filepath.Ext(name)) {
 		case ".map":
 			reason = "source maps are forbidden"
-		case ".pem", ".key", ".p12", ".pfx", ".kdbx", ".keystore":
+		case ".env", ".pem", ".key", ".p12", ".pfx", ".kdbx", ".keystore":
 			reason = "key and secret containers are forbidden"
 		case ".php", ".php3", ".php4", ".php5", ".php7", ".php8", ".phtml", ".pht", ".phar", ".cgi", ".fcgi", ".pl", ".pm", ".py", ".pyc", ".pyo", ".rb", ".sh", ".bash", ".zsh", ".ps1":
 			reason = "server-side source/scripts are forbidden to prevent accidental source disclosure"
@@ -591,7 +594,12 @@ func (s *store) activateLocked(ctx context.Context, r *stagedRelease, o releaseO
 		cleanupErr := cleanupMetadata()
 		return m, errors.Join(fmt.Errorf("activate release: %w", err), cleanupErr)
 	}
-	if err = os.Chmod(filepath.Join(s.public, token), 0555); err != nil {
+	// Durable before anyone is told: after a power loss, startup removes what is
+	// still in staging. Freeze last, because a frozen tree cannot be moved back.
+	if err = errors.Join(s.syncDir(s.manifests), s.syncDir(s.public)); err == nil {
+		err = os.Chmod(filepath.Join(s.public, token), 0555)
+	}
+	if err != nil {
 		rollbackErr := os.Rename(filepath.Join(s.public, token), r.dir)
 		if rollbackErr == nil {
 			rollbackErr = cleanupMetadata()
@@ -640,6 +648,10 @@ func (s *store) replaceLocked(ctx context.Context, r *stagedRelease, o releaseOp
 	if o.Label != "" {
 		m.Label = o.Label
 	}
+	// Keeping the expiry of an expired release would publish to a dead link.
+	if o.KeepExpiry && old.expired(time.Now()) {
+		return old, fmt.Errorf("release %s %w", old.Token, errNotActive)
+	}
 	if !o.KeepExpiry {
 		m.ExpiresAt = o.ExpiresAt
 	}
@@ -687,6 +699,10 @@ func (s *store) replaceLocked(ctx context.Context, r *stagedRelease, o releaseOp
 	if err = os.Chmod(revision, 0555); err != nil {
 		return old, err
 	}
+	// The new bytes must be durable before the manifest selects them.
+	if err = errors.Join(s.syncDir(revision), s.syncDir(revisions), s.syncDir(container)); err != nil {
+		return old, err
+	}
 	if o.Policy != nil {
 		if err = writePrivateJSON(filepath.Join(s.policies, old.Token+".json"), *o.Policy); err != nil {
 			return old, err
@@ -696,6 +712,11 @@ func (s *store) replaceLocked(ctx context.Context, r *stagedRelease, o releaseOp
 		return old, err
 	}
 	committed = true
+	// Until the selection is durable, a power loss can bring the old manifest
+	// back, so keep the bytes it names. They are private and only cost space.
+	if s.syncDir(s.manifests) != nil {
+		return m, nil
+	}
 	// A delayed reader can finish old bytes or get 404, never new bytes under
 	// an old authorization. Cleanup failure leaves only unreachable old data.
 	if old.Revision != "" {
@@ -904,6 +925,15 @@ func removeStage(path string) {
 		return e
 	})
 	_ = os.RemoveAll(path)
+}
+
+// syncDir makes the names in a directory survive a power loss.
+func syncDir(path string) error {
+	d, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	return errors.Join(d.Sync(), d.Close())
 }
 
 func (s *store) writeManifest(m manifest) (err error) {

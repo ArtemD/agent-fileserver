@@ -151,7 +151,7 @@ Clients that only support OAuth, legacy SSE or local stdio servers can't connect
 
 ```sh
 docker compose run --rm -T admin token list            # labels, accounts, status, expiry; never secrets
-docker compose run --rm -T admin token revoke claude   # effective on the next request, no restart
+docker compose run --rm -T admin token revoke claude   # effective at once, also for uploads still running; no restart
 ```
 
 To rotate, create a new label in the same account, update the client, then
@@ -257,6 +257,9 @@ bzip2, 7z and rar are refused with a clear error. When a publish is
 refused, the error names the offending file and reason and includes a `hint`
 with the next step for the agent ([errors](docs/MCP.md#errors)).
 
+Leave out options you do not want to set: an empty `password`, `token` or
+`filename` is refused, so an unset variable cannot make a release public.
+
 Every publish needs an `idempotency_key`. To retry within 24 hours, use the
 same agent key, idempotency key, bytes and options. With a different agent
 key, after 24 hours or if unsure, check `list_releases` first to avoid a duplicate.
@@ -272,7 +275,8 @@ A new release is **deleted automatically** after the [default lifetime](#safety-
 `expires_at` and a `notice`, and the agent should tell you when the link will
 stop working. To keep a link longer, ask the agent to call `set_expiry` (days, or
 `0` for never) or to publish with `expires_in_days`. Updating a release keeps its
-expiry unless you change it. The operator sets the default with
+expiry unless you change it; an expired one is only updated with a new
+`expires_in_days`. The operator sets the default with
 `FSERVER_DEFAULT_EXPIRY_DAYS` (`0` = new releases never expire). Releases
 published before this feature never expire. Details:
 [MCP reference](docs/MCP.md#expiry).
@@ -303,7 +307,7 @@ can contain at most 65,534 entries.
   unknown or expired link, gets a short plain page, not an API error.
 - Static output only — build/export elsewhere. No backend, SSR or uploaded commands.
   Files are served by path; query strings (`?utm_source=…`, page state) are ignored.
-- Traversal, links, unsafe names, secrets (`.env`, `.pem`, `.key`, …), scripts
+- Traversal, links, unsafe names, secrets (`*.env`, `.pem`, `.key`, …), scripts
   and corrupt archives are rejected. This is not content-based secret scanning.
 - All releases on one hostname share a browser origin: only publish JavaScript
   you trust, and never reuse company production login cookies here.
