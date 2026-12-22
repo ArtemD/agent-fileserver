@@ -2,7 +2,8 @@ package main
 
 // Human confirmation (MCP 2026-07-28 elicitation over multi round-trip
 // requests) for the actions that cannot be undone or make a release public:
-// delete_release, remove_password and an update in place. The model chooses
+// delete_release, remove_password, an update in place and set_expiry choosing
+// deletion after expiry. The model chooses
 // tool arguments, so an argument cannot prove consent; the client asks the
 // person in a form and retries the same call with their answer.
 //
@@ -222,20 +223,54 @@ func (a *apiServer) confirmPrompt(t confirmTarget, v manifest) (message, checkbo
 		return fmt.Sprintf("Remove the visitor password from %s? Anyone with the link %s can then open it.", name, v.URL),
 			"Yes, make it public"
 	}
+	o := t.Options
+	if t.Tool == "set_expiry" {
+		if *o.ExpiresInDays == 0 {
+			if v.expired(time.Now()) {
+				return fmt.Sprintf("Set %s to be deleted after expiry? It has expired: the link %s works again, with no end date. If an expiry date is set later, it is deleted permanently on that date.", name, v.URL),
+					"Yes, delete it after expiry"
+			}
+			return fmt.Sprintf("Set %s to be deleted after expiry? It will not expire now, but if an expiry date is set later, it is deleted permanently on that date. Link: %s", name, v.URL),
+				"Yes, delete it after expiry"
+		}
+		message = fmt.Sprintf("Delete %s permanently %s from now? The link %s then stops working and the release cannot be restored.",
+			name, confirmDays(*o.ExpiresInDays), v.URL)
+		if v.expired(time.Now()) {
+			message += " It has expired: the link works again until then."
+		}
+		return message, "Yes, delete it then"
+	}
 	message = fmt.Sprintf("Replace the content of %s with the new upload? Visitors see the new content at once. "+
 		"Links stay under %s/%s/, but the exact page or file link can change.", name, a.s.baseURL, t.Token)
-	o := t.Options
 	if o.Password != nil {
 		message += " A new visitor password will be set."
 	}
+	// The choice in force after the update: the one given, else the current one.
+	after := v.afterExpiry()
+	if o.AfterExpiry != nil {
+		after = *o.AfterExpiry
+	}
 	if days := o.ExpiresInDays; days != nil {
-		switch *days {
-		case 0:
+		switch {
+		case *days == 0:
 			message += " It will never expire."
-		case 1:
-			message += " It will be deleted automatically in 1 day."
+		case after == afterExpiryDelete:
+			message += fmt.Sprintf(" It will be deleted automatically in %s.", confirmDays(*days))
 		default:
-			message += fmt.Sprintf(" It will be deleted automatically in %d days.", *days)
+			message += fmt.Sprintf(" Its link will stop working in %s; the release is kept.", confirmDays(*days))
+		}
+	}
+	// With a date in days the sentence above already says what happens then.
+	// Without days the current date stays, also for the new content.
+	switch {
+	case o.ExpiresInDays == nil && after == afterExpiryDelete && v.ExpiresAt != nil:
+		message += fmt.Sprintf(" The release, new content included, will be deleted permanently at %s.",
+			v.ExpiresAt.UTC().Format("2006-01-02 15:04 UTC"))
+	case o.AfterExpiry != nil && (o.ExpiresInDays == nil || *o.ExpiresInDays == 0):
+		if after == afterExpiryDelete {
+			message += " It will be deleted permanently when it expires."
+		} else {
+			message += " It will be kept when it expires."
 		}
 	}
 	// An empty label keeps the current one.
@@ -243,6 +278,13 @@ func (a *apiServer) confirmPrompt(t confirmTarget, v manifest) (message, checkbo
 		message += fmt.Sprintf(" The label becomes %q.", confirmLabel(o.Label))
 	}
 	return message, "Yes, replace the content"
+}
+
+func confirmDays(n int) string {
+	if n == 1 {
+		return "1 day"
+	}
+	return fmt.Sprintf("%d days", n)
 }
 
 // hasReplay reports whether this key already has an idempotency record that the

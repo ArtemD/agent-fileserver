@@ -44,9 +44,7 @@ func TestSweepSkipsUnreadableManifests(t *testing.T) {
 	}
 	expired, damaged, missing := releases[0], releases[1], releases[2]
 	past := time.Now().Add(-time.Minute)
-	if _, err := f.a.s.setExpiry(expired.Token, &past); err != nil {
-		t.Fatal(err)
-	}
+	scheduleDelete(t, f, expired.Token, past)
 	manifestPath := func(token string) string { return filepath.Join(f.a.s.manifests, token+".json") }
 	broken := []byte(`{"token": "private text`)
 	if err := os.WriteFile(manifestPath(damaged.Token), broken, 0600); err != nil {

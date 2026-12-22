@@ -327,7 +327,8 @@ func TestUploadFromComputer(t *testing.T) {
 		"forever":  {"expires_in_days": 0},
 		"maximum":  {"expires_in_days": 3650},
 		"update":   {"token": existing.Token, "label": "again"},
-		"all":      {"label": "x", "spa": true, "password": "correct horse", "expires_in_days": 7, "token": existing.Token},
+		"keep":     {"after_expiry": "keep"},
+		"all":      {"label": "x", "spa": true, "password": "correct horse", "expires_in_days": 7, "after_expiry": "delete", "token": existing.Token},
 	} {
 		t.Run("valid "+name, func(t *testing.T) {
 			out := uiUploadFrom(t, f, args)
@@ -406,7 +407,7 @@ func TestUploadFromComputerIsReadOnlyAndClosedWorld(t *testing.T) {
 			t.Fatalf("annotations: %+v", a)
 		}
 		props, _ := tool.InputSchema["properties"].(map[string]any)
-		for _, k := range []string{"label", "spa", "password", "token", "expires_in_days"} {
+		for _, k := range []string{"label", "spa", "password", "token", "expires_in_days", "after_expiry"} {
 			if _, ok := props[k]; !ok {
 				t.Fatalf("schema lacks %s: %v", k, props)
 			}

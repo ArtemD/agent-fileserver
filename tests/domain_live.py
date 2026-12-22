@@ -350,7 +350,7 @@ def releases(work, other):
           "a confirmation outlived the release it showed")
     redirects_to(locked["url"])
     message, out = change("set_front_page", {"token": expiring["token"]})
-    check("deleted automatically at" in message and "deleted automatically at" in out.get("notice", ""),
+    check("The release expires at" in message and "The release expires at" in out.get("notice", ""),
           "no expiry notice")
     redirects_to(expiring["url"])
 

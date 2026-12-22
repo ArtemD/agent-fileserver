@@ -79,11 +79,11 @@ fields, conditional rules and examples.
 | `list_releases` | — | — |
 | `release_info` | `token` (string) | — |
 | `list_visits` | `token` (string) | `limit` (integer) |
-| `publish_files` | `files` (array), `idempotency_key` (string) | `expires_in_days` (integer), `label` (string), `password` (string), `spa` (boolean), `token` (string) |
-| `publish_archive` | `archive_base64` (string), `idempotency_key` (string) | `expires_in_days` (integer), `label` (string), `password` (string), `spa` (boolean), `token` (string) |
-| `begin_upload` | `idempotency_key` (string), `sha256` (string), `size` (integer) | `expires_in_days` (integer), `filename` (string), `label` (string), `password` (string), `spa` (boolean), `token` (string) |
-| `upload_from_computer` | — | `expires_in_days` (integer), `label` (string), `password` (string), `spa` (boolean), `token` (string) |
-| `set_expiry` | `expires_in_days` (integer), `token` (string) | — |
+| `publish_files` | `files` (array), `idempotency_key` (string) | `after_expiry` (string), `expires_in_days` (integer), `label` (string), `password` (string), `spa` (boolean), `token` (string) |
+| `publish_archive` | `archive_base64` (string), `idempotency_key` (string) | `after_expiry` (string), `expires_in_days` (integer), `label` (string), `password` (string), `spa` (boolean), `token` (string) |
+| `begin_upload` | `idempotency_key` (string), `sha256` (string), `size` (integer) | `after_expiry` (string), `expires_in_days` (integer), `filename` (string), `label` (string), `password` (string), `spa` (boolean), `token` (string) |
+| `upload_from_computer` | — | `after_expiry` (string), `expires_in_days` (integer), `label` (string), `password` (string), `spa` (boolean), `token` (string) |
+| `set_expiry` | `expires_in_days` (integer), `token` (string) | `after_expiry` (string) |
 | `download_release` | `token` (string) | — |
 | `set_password` | `password` (string), `token` (string) | — |
 | `reset_password` | `token` (string) | — |
@@ -179,8 +179,9 @@ without the password gets the browser's sign-in prompt and, on cancel, a plain
 "Link not found" page (404). Neither is JSON.
 
 On a lost response, retry within **24 hours** of the first attempt using the
-**same agent key, idempotency key, bytes and metadata** (including `token` and
-`expires_in_days`). Changed payloads conflict. After 24 hours or with another
+**same agent key, idempotency key, bytes and metadata** (including `token`,
+`expires_in_days` and `after_expiry`; leaving `after_expiry` out is not the same
+as sending `keep`). Changed payloads conflict. After 24 hours or with another
 agent key, even in the same account, a retry can create a duplicate. Inspect
 `list_releases` and, if needed, `release_info` first. A list with
 [`incomplete`](#list_releases-result) does not prove that a release is absent: if
@@ -216,6 +217,7 @@ What is kept and what is replaced:
 | `label` | Replaced when given; an empty or omitted label keeps the current one |
 | Access policy | Omitted `password` keeps the current policy, public or protected. A `password` sets a new visitor password. Only `remove_password` makes a protected release public |
 | `expires_at` | Omitted `expires_in_days` keeps the current expiry; a value sets a new one. An expired release needs a value (see [Expiry](#expiry)) |
+| `after_expiry` | Omitted keeps the current choice; `keep` or `delete` changes it |
 | `spa` | Applies to the new content; the default is `false`, so repeat `"spa": true` |
 
 A single-file release is served at `/TOKEN/NAME`, so the `url` includes the file
@@ -241,20 +243,39 @@ An unknown or deleted token, or another account's, returns `release not found` (
 one `invalid release token` (400). Both are checked before any bytes are
 processed, so a wrong token costs nothing. `begin_upload` checks the token when
 it mints the ticket, and the `PUT` checks it again. A release that has expired
-but is not swept yet is gone for an update too, unless the update gives
-`expires_in_days` (see [Expiry](#expiry)).
+is gone for an update too, unless the update gives `expires_in_days` (see
+[Expiry](#expiry)).
 
 ## Expiry
 
-Releases are deleted automatically. `publish_files`, `publish_archive` and
-`begin_upload` take an optional `expires_in_days`, an integer from 0 to 3650:
+Expiry ends the link. It deletes the files only if someone chose that.
+`publish_files`, `publish_archive`, `begin_upload` and `upload_from_computer`
+take two optional arguments for this.
+
+`expires_in_days`, an integer from 0 to 3650:
 
 - Omitted on a new release: the server default, `default_expiry_days` in
   `server_info`. Operators can change the [default](#limits-and-real-client-testing) with
-  `FSERVER_DEFAULT_EXPIRY_DAYS` (see [installation](INSTALL.md)).
+  `FSERVER_DEFAULT_EXPIRY_DAYS` (see [installation](INSTALL.md#expiry)).
 - `0`: the release never expires.
-- `1` to `3650`: deleted that many days from now.
+- `1` to `3650`: the link stops working that many days from now.
 - Omitted on an update: the current `expires_at` is kept.
+
+`after_expiry`, `keep` or `delete`, says what happens to the files once the
+release has expired:
+
+- `keep`: they stay on the server. `set_expiry` makes the link work again with
+  the same URL, content and password.
+- `delete`: they are removed permanently.
+- Omitted on a new release: the server default, `default_after_expiry` in
+  `server_info`, set with `FSERVER_AFTER_EXPIRY` (`keep` unless the operator
+  changes it). The choice is stored on the release, so a later change of the
+  default does not affect it.
+- Omitted on an update or `set_expiry`: the release's current choice is kept.
+  Releases published before the choice existed are kept.
+
+Choose `delete`, or call `delete_release`, only when the user explicitly asks,
+never as cleanup.
 
 A release is expired from the instant of `expires_at`. Updating it then needs
 `expires_in_days`, which revives it (`0` for never). Without it
@@ -263,35 +284,41 @@ the ticket `PUT` answer `release not found`, before any confirmation prompt,
 and change nothing. The rule is checked again under the publish lock, so a
 release that expires while an upload runs stays unchanged. An exact retry of an
 update that already completed still returns its result. `set_expiry` also
-revives a release that has not been swept yet.
+revives an expired release that is still on the server. It needs a readable
+access policy then; without one it answers `could not read release policy` and
+changes nothing. An expired release can still be listed, inspected, downloaded
+and deleted, and its password can be changed.
 
-Every release view (`list_releases`, `release_info`, publish results) has
-`expires_at`, an RFC 3339 UTC time, or `null` for never. After an in-place update
-it also has `updated_at`. Publish, update, replay and `set_expiry` results carry
-a `notice`: one sentence that says when the release will be deleted and that
-`set_expiry` changes it (`0` keeps it forever). Tell the user when the link will
+Every release view (`list_releases`, `release_info`, publish, `set_expiry` and
+password results) has `expires_at`, an RFC 3339 UTC time or `null` for never,
+and `after_expiry`, `keep` or `delete`. Once the release has expired it also has
+`"expired": true`; otherwise the field is absent. After an in-place update it
+also has `updated_at`. Publish, update, replay and `set_expiry` results carry a
+`notice`: it says when the link stops working, whether the files are then kept
+or deleted, and that `set_expiry` changes this. Tell the user when the link will
 stop working. The MCP server instructions and the publish tool descriptions say
 the same.
 
 ```json
-{"token": "…", "url": "https://files.example.com/…/", "expires_at": "2026-12-31T12:00:00Z",
- "notice": "This release will be deleted automatically at 2026-12-31T12:00:00Z (in 60 days). If it must stay online longer, call set_expiry …"}
+{"token": "…", "url": "https://files.example.com/…/", "expires_at": "2026-12-31T12:00:00Z", "after_expiry": "keep",
+ "notice": "This link stops working at 2026-12-31T12:00:00Z (in 90 days); the release is then kept on the server, not deleted. If it must stay online longer, call set_expiry …"}
 ```
 
 Enforcement:
 
-- From the instant of `expires_at` the release answers 404 to visitors, even if
-  it has not been deleted yet. Expiry fails closed.
-- A sweeper in the service deletes expired releases at start and every 10
-  minutes. A deletion is permanent, exactly like `delete_release`, and is written
-  to the service log as an `expire` audit line.
+- From the instant of `expires_at` the release answers 404 to visitors, whether
+  its files are kept or not. Expiry fails closed.
+- A sweeper in the service deletes, at start and every 10 minutes, the expired
+  releases whose `after_expiry` is `delete`. A deletion is permanent, exactly
+  like `delete_release`, and is written to the service log as an `expire` audit
+  line.
 - A release whose manifest cannot be read is never swept. It gets an `expire`
-  line with status 500 and `unreadable manifest` on every sweep, and the other
-  expired releases are still deleted. `list_releases` lists the other releases
-  and says [`incomplete`](#list_releases-result) until the server owner repairs
-  or removes it.
-- A `set_expiry` or an update that arrives first wins: the sweeper re-checks
-  under the publisher lock before it deletes.
+  line with status 500 and `unreadable manifest` on every sweep, and the sweep
+  goes on. `list_releases` lists the other releases and says
+  [`incomplete`](#list_releases-result) until the server owner repairs or
+  removes it.
+- A `set_expiry` or an update that arrives first wins: the sweeper re-checks the
+  date and the choice under the publisher lock before it deletes.
 - Releases published before expiry existed have no `expires_at` and never
   expire. Upgrading deletes nothing.
 
@@ -396,7 +423,8 @@ person. Say "visits", not "people" or "readers".
 
 **Limits and storage:** the newest 1,000 visits of each release, for at most 90
 days; totals keep counting past both. An update in place keeps the visits.
-Deleting a release, or its expiry, deletes them. Visits are written to disk every
+Deleting a release, by hand or after expiry, deletes them; an expired release that
+is kept also keeps them, within the same limits. Visits are written to disk every
 30 seconds, so a crash can lose the last 30 seconds, more while the disk refuses
 writes; visits can also be dropped under heavy load. An operator can turn
 recording off with `FSERVER_RECORD_VISITS=false`: nothing new is recorded, and
@@ -488,6 +516,7 @@ sends the raw bytes with a single `PUT`.
 | `password` | string, optional | Visitor password, 8–72 UTF-8 bytes; the release is public without it |
 | `token` | string, optional | Update this existing release in place instead of creating one; see [Update a release in place](#update-a-release-in-place). Its current content revision and access policy are checked when the ticket is minted and again under the publisher lock at the `PUT` |
 | `expires_in_days` | integer, optional | 0 to 3650; 0 = never expire. Omitted: the server default for a new release, the current expiry for an update; see [Expiry](#expiry) |
+| `after_expiry` | string, optional | `keep` or `delete`. Omitted: the server default for a new release, the current choice for an update; see [Expiry](#expiry) |
 
 Result:
 
@@ -506,7 +535,7 @@ Result:
 `FILE` in `command` is a literal placeholder: replace it with the local path and
 run the command. The response of the `PUT` is the published release, in the
 same shape `publish_archive` returns (`token`, `url`, `files`, `bytes`,
-`protected`, `expires_at`, `notice`, …). The tool is not read-only and not idempotent by itself.
+`protected`, `expires_at`, `after_expiry`, `notice`, …). The tool is not read-only and not idempotent by itself.
 
 Typical flow in Claude.ai, Claude Desktop or Cowork: the user attaches a file
 (it appears in the code sandbox, for example under `/mnt/user-data/uploads/`),
@@ -612,9 +641,9 @@ keys and open the dashboard from the tool call.
 
 | Resource | Shown for | Content |
 |---|---|---|
-| `ui://agent-fileserver/release.html` | `publish_files`, `publish_archive`, `release_info`, `set_expiry`, `set_password`, `remove_password` | Release card: link with copy and open, access, size, dates, and expiry with *Keep 30 days*, *1 year* and *forever* buttons that call `set_expiry`. A button shows only if it would make the shown expiry later |
-| `ui://agent-fileserver/releases.html` | `list_releases` | Dashboard: totals, filter, sort by newest, largest or expiring; per row open, copy, keep forever (`set_expiry` with 0) and delete (`delete_release`, after a confirming second press); below 700px wide each row is a stacked card. It says when the list is incomplete, and a release with unknown access offers only delete |
-| `ui://agent-fileserver/upload.html` | `upload_from_computer` | Upload panel: the user drops or picks a file, the panel hashes it with SHA-256, calls `begin_upload` with the tool's options, sends the bytes with `PUT /_upload` and a progress bar, shows the release and tells the agent the URL. With `token` it says it replaces the content and whether access changes |
+| `ui://agent-fileserver/release.html` | `publish_files`, `publish_archive`, `release_info`, `set_expiry`, `set_password`, `remove_password` | Release card: link with copy and open, access, size, dates, and expiry with what happens then. *Keep 30 days*, *1 year* and *forever* buttons call `set_expiry`; a button shows only if it would make the shown expiry later. An expired release shows *Restore for 30 days*, *Restore for 1 year* and *Restore forever* instead, which send `after_expiry: "keep"`. The card has no delete button |
+| `ui://agent-fileserver/releases.html` | `list_releases` | Dashboard: totals with the number and size of expired releases, filter, sort by newest, largest or expiring; per row what happens at expiry, open, copy, keep forever (`set_expiry` with 0) or, once expired, *Restore 30 days* (`set_expiry` with 30 and `after_expiry: "keep"`), and delete (`delete_release`, after a confirming second press); below 700px wide each row is a stacked card. It says when the list is incomplete, and a release with unknown access offers only delete |
+| `ui://agent-fileserver/upload.html` | `upload_from_computer` | Upload panel: the user drops or picks a file, the panel hashes it with SHA-256, calls `begin_upload` with the tool's options, sends the bytes with `PUT /_upload` and a progress bar, shows the release and tells the agent the URL. With `token` it says it replaces the content and whether access changes. It warns *Deleted when it expires* before the upload when that applies, and passes `after_expiry` to `begin_upload` only if the tool call set it |
 
 The resources carry `_meta.ui` with `prefersBorder` and the `clipboardWrite`
 permission. The upload panel also declares `csp.connectDomains` with the origin
@@ -668,12 +697,17 @@ rejected, no nulls):
 | `password` | string | Visitor password, 8–72 UTF-8 bytes. Never shown in the panel |
 | `token` | string | Update this existing release in place |
 | `expires_in_days` | integer | 0 to 3650; 0 = never expire |
+| `after_expiry` | string | `keep` or `delete` |
 
 Result:
 
 ```json
-{"status": "upload panel shown", "max_bytes": 1073741824, "next": "The user picks a file in the upload panel …"}
+{"status": "upload panel shown", "max_bytes": 1073741824, "after_expiry": "keep", "default_after_expiry": "keep", "next": "The user picks a file in the upload panel …"}
 ```
+
+`after_expiry` is what will apply: the value passed, else the current choice of
+the release being updated, else the server default. `default_after_expiry` is the
+server default.
 
 A `.zip`, `.tar`, `.tar.gz` or `.tgz` is published as a website, as with
 `publish_archive`, unless the user ticks *Publish as one file*; any other file
@@ -684,9 +718,10 @@ panel tells the agent the URL when done. Invalid arguments return
 
 ## Confirmations
 
-Three actions ask the person, not the model, before they run:
-`delete_release`, `remove_password` (it makes a release public) and an update
-in place (`publish_files`, `publish_archive` or `begin_upload` with `token`).
+Four actions ask the person, not the model, before they run:
+`delete_release`, `remove_password` (it makes a release public), an update
+in place (`publish_files`, `publish_archive` or `begin_upload` with `token`) and
+`set_expiry` with `after_expiry: "delete"` (it schedules a deletion).
 The model chooses tool arguments, so text it reads could talk it into these;
 a confirmation can only come from the user. `set_front_page` and `set_favicon`
 ask too, [more strictly](#domain-settings-are-never-changed-unasked).
@@ -705,8 +740,13 @@ changes nothing. Then:
 2. The tool returns `resultType: "input_required"` with one form elicitation,
    `confirm`, and a `requestState`. The message names the action, the release
    label and its URL. For an update it also says when a new visitor password
-   (never its value), a new expiry or a new label will be set, and that links
-   stay under `/TOKEN/` while the exact page or file link can change. The form
+   (never its value), a new expiry, after-expiry choice or label will be set,
+   and that links stay under `/TOKEN/` while the exact page or file link can
+   change. If the release keeps a date on which it is deleted, it names that
+   date. For `set_expiry` it says when the release will be deleted, and that
+   an expired link works again until then; with `expires_in_days: 0`, that it is
+   deleted if a date is set later, and that an expired link works again with no
+   end date. The form
    has one required checkbox, `confirm`. A retry of an update is
    [not asked about](#retries-of-an-update-are-not-asked-about).
 3. The client shows the form and retries the same call with
@@ -716,9 +756,10 @@ changes nothing. Then:
    nothing.
 
 `requestState` is valid for 10 minutes, for that key, tool and exact action.
-For all three confirmed actions it binds the release snapshot, including its
+For all four confirmed actions it binds the release snapshot, including its
 active content revision and access policy. For an update it also binds every
-typed update argument and the submitted content bytes or ticket digest. The
+typed update argument and the submitted content bytes or ticket digest; for
+`set_expiry`, the days and the choice. The
 server checks this snapshot again under its publisher lock only for an action
 that carries an accepted confirmation, including when a ticket later reaches
 `PUT /_upload`. If the release has changed when the server reads the reply, it
@@ -751,9 +792,11 @@ counts for nothing: the user is asked. To publish something new, use a new
 `idempotency_key`. The server decides this mode alone; no argument or header
 requests it.
 
-New releases, `set_password`, `reset_password` and `set_expiry` run immediately.
-For these three actions, clients that do not declare elicitation, and all
-earlier protocol versions, behave as before. This protects people using an honest client; a client that
+New releases (also with `after_expiry: "delete"`), `set_password`,
+`reset_password` and `set_expiry` with `keep` or without `after_expiry` run
+immediately. `set_expiry` with `delete` is asked about even if the release is
+already set to be deleted. For these four actions, clients that do not declare elicitation, and all earlier protocol versions,
+behave as before. This protects people using an honest client; a client that
 answers the form itself gets no further than its key allows. The releases
 dashboard keeps its own *Confirm delete* click, because hosts without
 elicitation need it; in Claude a delete from the dashboard is confirmed twice.
@@ -822,23 +865,32 @@ Errors about a specific file also carry `entry` (the file) and `reason` (why):
   cancelled call answers `request cancelled or timed out` instead, and a server
   failure while staging answers `could not stage files`; neither publishes.
 
-Lifecycle errors, none of which changes anything:
+Lifecycle errors. They change nothing unless the entry says otherwise:
 
 - `invalid release token` (400): `token` is not the 22-character token of a
   release. Leave it out to publish a new release.
 - `release not found` (404): no active release of your account has this token,
   because it was deleted or expired, or it belongs to another account (the two
   are answered the same). Publish again without `token`. If `list_releases`
-  still shows your release, it has expired: update it with `expires_in_days`.
+  still shows your release, it has expired: call `set_expiry`, or update it with
+  `expires_in_days`.
   If the list is [`incomplete`](#list_releases-result), ask the server owner
   before publishing again.
 - `expires_in_days must be an integer from 0 to 3650` (400): on a publish,
   `begin_upload` or `set_expiry`. Use `0` for never.
-- `invalid set_expiry arguments`: `set_expiry` takes exactly `token` and
-  `expires_in_days`.
+- `after_expiry must be keep or delete` (400): leave it out for the server
+  default, or on an update or `set_expiry` to keep the current choice.
+- `invalid set_expiry arguments`: `set_expiry` takes `token`,
+  `expires_in_days` and optionally `after_expiry`.
 - `invalid upload_from_computer arguments`: it takes only optional `label`, `spa`,
-  `password`, `token` and `expires_in_days`.
-- `could not update release expiry` (500): retry once, then check `release_info`.
+  `password`, `token`, `expires_in_days` and `after_expiry`.
+- `could not update release expiry` (500): the change may already apply. Compare
+  `expires_at` and `after_expiry` in `release_info` before you repeat it.
+- `could not read release policy` (500): on an expired release `set_expiry`
+  changed nothing; on any other it may still have been applied. Tell the server
+  owner.
+- `release changed since confirmation` (409): the release changed after the user
+  approved `set_expiry` with `delete`. Nothing was changed.
 
 `list_visits` refuses a `limit` outside 1 to 1000. `could not read visit records`
 means the server cannot use this release's visit file; the release and its link
@@ -872,7 +924,7 @@ named entry and retry with the same `idempotency_key`.
 
 | Tool | Arguments |
 |---|---|
-| `server_info` | `{}`; includes `agent` (the key's label), `account` (the account whose releases this key manages), `level` (`user` or `admin`), a `domain` object (see [server_info domain](#server_info-domain)), `version` (the build version, such as a release tag, or `dev` for an unstamped build), `default_expiry_days`, a `visits` object (`recording`, `max_visits`, `max_days`, `country`; see [server_info visits](#server_info-visits)), a `disk` object (below) and an `upload` object: `max_bytes`, `max_extract_bytes`, `max_entries`, `ticket_seconds`, `max_pending_tickets` |
+| `server_info` | `{}`; includes `agent` (the key's label), `account` (the account whose releases this key manages), `level` (`user` or `admin`), a `domain` object (see [server_info domain](#server_info-domain)), `version` (the build version, such as a release tag, or `dev` for an unstamped build), `default_expiry_days`, `default_after_expiry`, a `visits` object (`recording`, `max_visits`, `max_days`, `country`; see [server_info visits](#server_info-visits)), a `disk` object (below) and an `upload` object: `max_bytes`, `max_extract_bytes`, `max_entries`, `ticket_seconds`, `max_pending_tickets` |
 | `list_releases` | `{}`; returns an object with `releases` and totals (below), for the caller's account only |
 | `release_info` | `{"token":"RELEASE_TOKEN"}` |
 | `list_visits` | `{"token":"RELEASE_TOKEN"}`, optionally `"limit"`; see [Visits](#visits) |
@@ -881,8 +933,8 @@ named entry and retry with the same `idempotency_key`.
 | `set_password` | `{"token":"RELEASE_TOKEN","password":"NEW_VISITOR_PASSWORD"}` |
 | `reset_password` | `{"token":"RELEASE_TOKEN"}` |
 | `remove_password` | `{"token":"RELEASE_TOKEN"}` |
-| `set_expiry` | `{"token":"RELEASE_TOKEN","expires_in_days":90}`; both required. 1 to 3650 sets the deletion time that many days from now, `0` keeps the release forever |
-| `upload_from_computer` | `{}` or any of `label`, `spa`, `password`, `token`, `expires_in_days`; shows the upload panel, see [Panels](#upload_from_computer) |
+| `set_expiry` | `{"token":"RELEASE_TOKEN","expires_in_days":90}`; both required, `"after_expiry"` optional. 1 to 3650 makes the link expire that many days from now, `0` keeps it online forever |
+| `upload_from_computer` | `{}` or any of `label`, `spa`, `password`, `token`, `expires_in_days`, `after_expiry`; shows the upload panel, see [Panels](#upload_from_computer) |
 | `set_front_page` | `{"url":"https://example.com/"}`, `{"token":"RELEASE_TOKEN"}` or `{"off":true}`; admin keys, see [Domain settings](#domain-settings) |
 | `set_favicon` | `{"content_base64":"…"}` or `{"off":true}`; admin keys, see [Domain settings](#domain-settings) |
 
@@ -891,8 +943,12 @@ Panels for `list_releases` and the release tools are described under
 [Panels (MCP Apps)](#panels-mcp-apps).
 
 `set_expiry` returns the release view with the new `expires_at` and a `notice`.
-It replaces the previous expiry, so it can also shorten one. It does not change
-the content. See [Expiry](#expiry).
+It replaces the previous expiry, so it can also shorten one. An omitted
+`after_expiry` keeps the current choice. Because `expires_in_days` is required,
+choosing `delete` never deletes at once: the new date is in the future, or there
+is none. On an expired release this makes the link work again until that date.
+To remove an expired release, use `delete_release`. It does not change the
+content. See [Expiry](#expiry).
 
 Inline downloads are prepared completely before success is returned. Concurrent
 updates and deletions cannot turn a successful download into a partial archive;
@@ -902,20 +958,24 @@ a read failure returns an error with a retry hint. See [limits](#limits-and-real
 
 ```json
 {
-  "releases": [{"token": "…", "url": "…", "expires_at": "2026-12-31T12:00:00Z", "…": "…"}],
+  "releases": [{"token": "…", "url": "…", "expires_at": "2026-12-31T12:00:00Z", "after_expiry": "keep", "…": "…"}],
   "count": 42,
   "total_bytes": 1234567,
   "truncated": false,
-  "expiring_within_7_days": 3
+  "expiring_within_7_days": 3,
+  "expired_count": 2,
+  "expired_bytes": 45678
 }
 ```
 
 `releases` holds the most recent releases, newest first. The other fields cover
-**all** active releases: `count` is how many there are, `total_bytes` the sum of
+**all** releases of the key's account, expired ones included (also those about to
+be deleted): `count` is how many there are, `total_bytes` the sum of
 their published bytes (not counting the server's compressed copies),
 `truncated` is true when `count` is larger than the list, and
-`expiring_within_7_days` counts those whose `expires_at` falls within 7 days,
-including any already expired and not yet swept. Before this shape the tool
+`expiring_within_7_days` counts those not yet expired whose `expires_at` falls
+within 7 days. `expired_count` and `expired_bytes` count the expired ones, which
+are also in the list with `"expired": true`. Before this shape the tool
 returned a bare array; clients must read `.releases`.
 
 `incomplete` is `true` when the manifest of at least one release on the server
@@ -1009,7 +1069,8 @@ envelope adds overhead).
 
 | Default | Value |
 |---|---|
-| New release expiry | 60 days |
+| New release expiry | 90 days |
+| Files after expiry | Kept |
 | Inline publishing | 100 MiB input, 100 MiB extracted, 5,000 objects |
 | Ticket upload | 1 GiB input, 1 GiB extracted, 50,000 objects |
 | Ticket lifetime | 30 minutes |

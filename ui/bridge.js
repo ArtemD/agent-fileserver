@@ -193,6 +193,14 @@
       var t = new Date(iso).getTime();
       if (isNaN(t)) { return null; }
       return Math.ceil((t - (now || Date.now())) / 86400000);
+    },
+    // isExpired: the server's answer, never the viewer's clock. A current
+    // server sends after_expiry with every release and expired only when it is
+    // true; the date decides only when neither field exists (an older server).
+    isExpired: function (v) {
+      if (v.expired !== undefined || v.after_expiry !== undefined) { return v.expired === true; }
+      var d = fserver.daysLeft(v.expires_at);
+      return d !== null && d <= 0;
     }
   };
 

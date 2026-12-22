@@ -127,7 +127,7 @@
   var root = document.getElementById("app");
   var s = {
     phase: "wait", opts: {}, max: 0, file: null, one: false, key: null, sha: null,
-    xhr: null, run: 0, pct: 0, loaded: 0, notice: "", pickError: "", err: null, result: null, announced: false
+    xhr: null, run: 0, pct: 0, loaded: 0, notice: "", pickError: "", err: null, result: null, announced: false, afterExpiry: ""
   };
   var refs = {};
 
@@ -153,6 +153,11 @@
     if (o.token) { out.push(el("span", { class: "badge" }, "Updates release " + o.token)); }
     if (typeof o.expires_in_days === "number") {
       out.push(el("span", { class: "badge" }, o.expires_in_days === 0 ? "Never expires" : "Expires in " + o.expires_in_days + (o.expires_in_days === 1 ? " day" : " days")));
+    }
+    // The caller's choice, else what the server says applies (the default, or
+    // the updated release's own choice).
+    if (o.expires_in_days !== 0 && (o.after_expiry || s.afterExpiry) === "delete") {
+      out.push(el("span", { class: "badge danger" }, "Deleted when it expires"));
     }
     return out;
   }
@@ -361,6 +366,7 @@
     if (typeof o.password === "string" && o.password) { a.password = o.password; }
     if (typeof o.token === "string" && o.token) { a.token = o.token; }
     if (typeof o.expires_in_days === "number") { a.expires_in_days = o.expires_in_days; }
+    if (typeof o.after_expiry === "string" && o.after_expiry) { a.after_expiry = o.after_expiry; }
     return a;
   }
 
@@ -475,6 +481,7 @@
       return setPhase("fatal");
     }
     s.max = p.data.max_bytes;
+    s.afterExpiry = p.data.after_expiry;
     setPhase("pick");
   });
   fs.onToolCancelled(function () {

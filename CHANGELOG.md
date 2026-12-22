@@ -10,6 +10,33 @@ Each release on GitHub also lists every commit and the issues it closed.
 
 ## [Unreleased]
 
+## [0.15.0] - 2026-12-22
+
+### Added
+
+- An `after_expiry` choice, `keep` or `delete`, on the publish tools,
+  `begin_upload`, `upload_from_computer` and `set_expiry`, with the server
+  default `FSERVER_AFTER_EXPIRY` (`keep`) ([#112](https://github.com/ArtemD/agent-fileserver/issues/112)).
+- Release views show `after_expiry` and `expired`, and `list_releases` adds
+  `expired_count` and `expired_bytes`. The panels show expired releases and can
+  restore them ([#112](https://github.com/ArtemD/agent-fileserver/issues/112)).
+
+### Changed
+
+- `Operators:` expiry ends a link but no longer deletes the files, also for
+  existing releases, so they use disk space until deleted. Upgrade without
+  starting the old version again, and read the rollback steps: older versions
+  delete expired releases. To keep deleting new ones, set
+  `FSERVER_AFTER_EXPIRY=delete`; see [Upgrades](docs/INSTALL.md#upgrades)
+  ([#112](https://github.com/ArtemD/agent-fileserver/issues/112)).
+- `Operators:` new releases expire after 90 days instead of 60 unless
+  `FSERVER_DEFAULT_EXPIRY_DAYS` is set; see [Upgrades](docs/INSTALL.md#upgrades)
+  ([#112](https://github.com/ArtemD/agent-fileserver/issues/112)).
+- `Clients:` `expiring_within_7_days` no longer counts expired releases, which
+  are in `expired_count`. `set_expiry` with `after_expiry: "delete"` can answer
+  `input_required` to have the user confirm; see
+  [Upgrades](docs/INSTALL.md#upgrades) ([#112](https://github.com/ArtemD/agent-fileserver/issues/112)).
+
 ## [0.14.0] - 2026-12-22
 
 ### Added
@@ -484,7 +511,8 @@ Each release on GitHub also lists every commit and the issues it closed.
   passwords, per-agent keys administered from the host, and hardened
   containers.
 
-[Unreleased]: https://github.com/ArtemD/agent-fileserver/compare/v0.14.0...HEAD
+[Unreleased]: https://github.com/ArtemD/agent-fileserver/compare/v0.15.0...HEAD
+[0.15.0]: https://github.com/ArtemD/agent-fileserver/compare/v0.14.0...v0.15.0
 [0.14.0]: https://github.com/ArtemD/agent-fileserver/compare/v0.13.0...v0.14.0
 [0.13.0]: https://github.com/ArtemD/agent-fileserver/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/ArtemD/agent-fileserver/compare/v0.11.0...v0.12.0

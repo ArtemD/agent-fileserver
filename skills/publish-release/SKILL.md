@@ -55,3 +55,15 @@ fields to tell the user the link, whether it needs a visitor password, and
 when it expires. A null `expires_at` means the link has no scheduled expiry.
 Use the returned date even when the user never set an expiry. For a change
 to an existing link's expiry, use `set_expiry` when the user asks for it.
+
+## Expiry and deletion
+
+Expiry stops the link: visitors get 404. It does not delete anything unless
+the release's `after_expiry` is `delete`. A kept release shows `expired: true`
+and `set_expiry` with `after_expiry` `keep` makes it work again with the same
+URL, content and password. If `after_expiry` is `delete`, tell the user that
+the files are removed permanently at `expires_at`.
+
+Only choose `after_expiry` `delete`, or call `delete_release`, when the user
+explicitly asks for it. Never delete expired releases as cleanup or to free
+space on your own.

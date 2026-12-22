@@ -26,7 +26,7 @@ directory (`TMPDIR`) for Go tests and the commit guard's fake GitHub CLI.
 `scripts/mcp_docs.py` runs `TestMCPDocumentation` without the Go test cache. The
 fixture uses server defaults, not local configuration. It exports the tool
 schemas and selected limits from `server_info` plus the list and download caps
-to a temporary directory. The upload, extraction, entry and expiry defaults
+to a temporary directory. The upload, extraction, entry, expiry and after-expiry defaults
 must match both `compose.yaml` and `.env.example`. No deployment key is needed.
 
 For a tool change, update the short summaries in `GUIDE`, then regenerate.
@@ -129,7 +129,7 @@ of earlier versions still work; and a ticket upload removes expired records
 only under the publisher slot.
 
 `sweep_test.go` covers the expiry sweeper beside a damaged and a missing
-manifest: expired releases are deleted, each unreadable one is reported and
+manifest: expired releases set to be deleted are deleted, each unreadable one is reported and
 kept, the listing is marked incomplete, `migrate-policies` still fails, and an
 unlistable `public/` fails the whole sweep.
 
@@ -210,7 +210,20 @@ the key does. `mcp_live.py` revokes a key while its ticket upload is running.
 `expires_in_days` before any prompt or ticket by every publish tool and the
 panel, revived with it, checked again at `PUT` and under the publish lock, with
 retries of completed updates still answered. It is Go-only: no tool can make a
-release expire sooner than a day, so the live test cannot set one up.
+release expire sooner than a day, so the ordinary live tests cannot set one up.
+
+`after_expiry_test.go` covers what happens after expiry: the sweeper deletes only
+releases set to `delete` (any other stored value keeps), also when the choice
+changes just before the deletion; the server default applies to new releases
+only, and updates and `set_expiry` keep a release's choice; a kept release comes
+back with the same URL, content and password; `set_expiry` refuses to revive one
+with an unreadable access policy; every view carries the fields and no
+idempotency record does; list totals, notices, invalid values, the upload panel
+result, the confirmation of `set_expiry` with `delete`, and `serve` refusing an
+unclear `FSERVER_AFTER_EXPIRY`. With `FSERVER_TEST_CADDY_BIN`,
+`TestCaddyKeptExpiredRelease` checks through real Caddy that a kept release
+survives the sweep after a restart, answers 404 and works again, while one set
+to delete is gone.
 
 `rate_test.go` covers what the per-client limits count: an IPv6 /64 as one
 client, IPv4 and IPv4-mapped addresses singly, for failed keys, failed tickets
@@ -285,8 +298,8 @@ files with `git archive` and skips those cases without git.
 which paths are served, the retention limits, the files and their recovery, and
 the one worker that owns them. `visits_api_test.go` covers `list_visits`
 through MCP: the `limit` argument, account separation, that refused and expired
-requests are not counted, that deletion and expiry remove the records while an
-update and a restart keep them, recording off, that neither the answer nor the
+requests are not counted, that deletion (also at expiry) removes the records while
+kept expired releases, updates and restarts keep them, recording off, that neither the answer nor the
 file holds an IP address, `User-Agent` text or referrer path, that
 authorization does not wait for a blocked worker, that a stop saves the records
 and that `serve` refuses an unclear `FSERVER_RECORD_VISITS`.
@@ -430,11 +443,18 @@ list, read, change or delete them. Shared helper: `tests/mcp_fixture.py`.
   `notice`, `expires_in_days` (including 0 and out-of-range values),
   `set_expiry`, an update in place that keeps the token and URL and shows the
   new bytes at once, the `disk` block of `server_info`, and the new
-  `list_releases` object with its totals. Waiting for a real expiry is left to
-  the Go tests, which control the clock. These lifecycle tests (24 and up) use
+  `list_releases` object with its totals. `test_95` checks `after_expiry`: the
+  default, an explicit choice, refused values, and that `set_expiry` with
+  `delete` asks while `keep` does not. Waiting for a real expiry is left to
+  the Go tests, which control the clock. With `FSERVER_DISPOSABLE_HOST=1`,
+  `test_96` edits the manifests of two releases of its own to a past date
+  through `docker compose exec` (`FSERVER_TEST_COMPOSE`), restarts `api`, and
+  checks that the one set to `delete` is gone and the kept one is listed as
+  expired, answers 404 and is restored. Without the flag it is skipped. These lifecycle tests (24 and up) use
   a second fixture key, because `publish_limit` (30 publishes per key per hour)
   is lower than the suite's total; `FSERVER_TEST_DEFAULT_EXPIRY_DAYS` (default
-  60) is the `default_expiry_days` they expect from the stack.
+  90) and `FSERVER_TEST_DEFAULT_AFTER_EXPIRY` (default `keep`) are the
+  `default_expiry_days` and `default_after_expiry` they expect from the stack.
 - `access_logging.py` checks unsampled logs, secret redaction (including
   `X-Auth-Token` and an upload ticket in `Authorization`) and, over public
   HTTPS, that a caller cannot forge its IP via `X-Forwarded-For`. It reads `logs/access.json` with sudo (`FSERVER_TEST_LOG`).
@@ -511,9 +531,10 @@ it outside the repository as above (CI uses `$RUNNER_TEMP/pw`). Use another
 - `ui_release.test.mjs`: link, access, size and dates, copy and open (including
   the withheld link when a URL is not under the base URL), the Keep 30 days,
   1 year and forever buttons (only those that extend the expiry) calling
-  `set_expiry`, a refused *Open*, and errors shown with their `hint`.
+  `set_expiry`, the expired states with their *Restore* buttons, a refused *Open*, and errors shown with their `hint`.
 - `ui_releases.test.mjs`: totals, filter, sort by newest, largest and expiring,
-  open, copy, keep forever, delete only after a deliberate second press (mouse,
+  open, copy, keep forever, expired releases (what happens to their files,
+  *Restore 30 days* and the header totals), delete only after a deliberate second press (mouse,
   touch and keyboard; double click, double tap and held keys do not delete;
   focus, which a failed delete never takes from the host; a fake clock drives the 500 ms guard and 5 s timeout), the
   notice for an incomplete list (also with nothing listed), a release with
@@ -533,7 +554,8 @@ it outside the repository as above (CI uses `$RUNNER_TEMP/pw`). Use another
   fails if a panel's test skips this.
 - `ui_upload.test.mjs`: pick or drop a file, SHA-256, the `begin_upload` call
   with the tool's options, the `PUT` with progress, the shown release, the
-  message to the agent, archives as sites versus *Publish as one file*, and
+  message to the agent, archives as sites versus *Publish as one file*, the
+  *Deleted when it expires* warning, and
   refused or failed uploads, the wording and button for an update, and a refused
   *Open*. At both phone widths, a changed release shows the
   server's retry hint and *Try again* asks for a fresh ticket with the same

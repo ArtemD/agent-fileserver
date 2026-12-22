@@ -415,7 +415,7 @@ func TestDomainFrontPageRelease(t *testing.T) {
 			t.Fatalf("prompt lacks %q: %s", want, prompt)
 		}
 	}
-	if strings.Contains(prompt, "password") || strings.Contains(prompt, "deleted automatically") {
+	if strings.Contains(prompt, "password") || strings.Contains(prompt, "deleted automatically") || strings.Contains(prompt, "expires at") {
 		t.Fatalf("prompt %q", prompt)
 	}
 	out := domainSet(t, admin, "set_front_page", args)
@@ -455,12 +455,17 @@ func TestDomainFrontPageRelease(t *testing.T) {
 	wantRedirect(t, admin, renamed.URL)
 	mcpTool(t, user, "set_expiry", map[string]any{"token": v.Token, "expires_in_days": 2}, false)
 	ask := promptOf(t, domainAsk(t, admin, "set_front_page", args))
-	if !strings.Contains(ask, "visitor password") || !strings.Contains(ask, "deleted automatically at ") {
+	if !strings.Contains(ask, "visitor password") || !strings.Contains(ask, "expires at ") || strings.Contains(ask, "deleted") {
 		t.Fatalf("prompt %q", ask)
 	}
-	if out = domainSet(t, admin, "set_front_page", args); !strings.Contains(out.Notice, "visitor password") || !strings.Contains(out.Notice, "deleted automatically") {
+	if out = domainSet(t, admin, "set_front_page", args); !strings.Contains(out.Notice, "visitor password") || !strings.Contains(out.Notice, "until set_expiry makes it work again") {
 		t.Fatalf("notice %q", out.Notice)
 	}
+	mcpTool(t, user, "set_expiry", map[string]any{"token": v.Token, "expires_in_days": 2, "after_expiry": "delete"}, false)
+	if ask = promptOf(t, domainAsk(t, admin, "set_front_page", args)); !strings.Contains(ask, "deleted automatically at ") {
+		t.Fatalf("prompt %q", ask)
+	}
+	mcpTool(t, user, "set_expiry", map[string]any{"token": v.Token, "expires_in_days": 2, "after_expiry": "keep"}, false)
 
 	past := time.Now().Add(-time.Minute)
 	if _, err := admin.a.s.setExpiry(v.Token, &past); err != nil {
@@ -468,6 +473,11 @@ func TestDomainFrontPageRelease(t *testing.T) {
 	}
 	wantNotFound(t, admin, "/_internal/front-page")
 	refused(t, confirmCall(t, admin, "set_front_page", args, true, nil, ""), "release not found")
+	// The kept release survives the sweep and is the front page again after it.
+	if n, err := admin.a.sweepExpired(time.Now()); n != 0 || err != nil {
+		t.Fatal(n, err)
+	}
+	wantNotFound(t, admin, "/_internal/front-page")
 	mcpTool(t, user, "set_expiry", map[string]any{"token": v.Token, "expires_in_days": 0}, false)
 	wantRedirect(t, admin, renamed.URL)
 

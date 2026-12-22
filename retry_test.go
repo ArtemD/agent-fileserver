@@ -399,8 +399,13 @@ func TestUpdatePromptNamesWhatChanges(t *testing.T) {
 	}{
 		{map[string]any{"password": "secret-password-9"}, "A new visitor password will be set."},
 		{map[string]any{"expires_in_days": 0}, "It will never expire."},
-		{map[string]any{"expires_in_days": 1}, "It will be deleted automatically in 1 day."},
-		{map[string]any{"expires_in_days": 30}, "It will be deleted automatically in 30 days."},
+		{map[string]any{"expires_in_days": 1}, "Its link will stop working in 1 day; the release is kept."},
+		{map[string]any{"expires_in_days": 30}, "Its link will stop working in 30 days; the release is kept."},
+		{map[string]any{"expires_in_days": 1, "after_expiry": "delete"}, "It will be deleted automatically in 1 day."},
+		{map[string]any{"expires_in_days": 30, "after_expiry": "delete"}, "It will be deleted automatically in 30 days."},
+		{map[string]any{"after_expiry": "delete"}, "It will be deleted permanently when it expires."},
+		{map[string]any{"after_expiry": "keep"}, "It will be kept when it expires."},
+		{map[string]any{"expires_in_days": 0, "after_expiry": "delete"}, "It will never expire. It will be deleted permanently when it expires."},
 		{map[string]any{"label": "Final\u202e   report"}, `The label becomes "Final report".`},
 	} {
 		m := ask(c.extra)
@@ -410,5 +415,30 @@ func TestUpdatePromptNamesWhatChanges(t *testing.T) {
 	}
 	if m := ask(map[string]any{"label": strings.Repeat("x", 200)}); strings.Contains(m, strings.Repeat("x", confirmLabelMax)) {
 		t.Errorf("long label not cut: %s", m)
+	}
+
+	// With a date that the update keeps: a kept release says nothing about
+	// deletion, one set to delete names the date, inherited or passed.
+	at := time.Date(2100, 3, 4, 5, 6, 0, 0, time.FixedZone("east", 2*60*60))
+	if _, err := f.a.s.setExpiry(v.Token, &at); err != nil {
+		t.Fatal(err)
+	}
+	const dated = "The release, new content included, will be deleted permanently at 2100-03-04 03:06 UTC."
+	for _, word := range []string{"expire", "deleted"} {
+		if m := ask(map[string]any{}); strings.Contains(m, word) {
+			t.Errorf("plain update of a kept release mentions %q: %s", word, m)
+		}
+	}
+	if m := ask(map[string]any{"after_expiry": "delete"}); !strings.Contains(m, dated) || strings.Contains(m, "when it expires") {
+		t.Errorf("passed delete: %s", m)
+	}
+	scheduleDelete(t, f, v.Token, at)
+	if m := ask(map[string]any{}); !strings.Contains(m, dated) {
+		t.Errorf("inherited delete: %s", m)
+	}
+	for _, extra := range []map[string]any{{"after_expiry": "keep"}, {"expires_in_days": 0}, {"expires_in_days": 5}} {
+		if m := ask(extra); strings.Contains(m, "2100-03-04") {
+			t.Errorf("%v names a date that no longer applies: %s", extra, m)
+		}
 	}
 }

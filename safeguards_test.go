@@ -259,9 +259,7 @@ func TestSweepAuditLines(t *testing.T) {
 	f := testAPI(t)
 	v := publishAPI(t, f, `{"label":"SECRET_LABEL"}`, tarFixture{"secret-name.html", 0, "SECRET_CONTENT", nil})
 	past := time.Now().Add(-time.Minute)
-	if _, err := f.a.s.setExpiry(v.Token, &past); err != nil {
-		t.Fatal(err)
-	}
+	scheduleDelete(t, f, v.Token, past)
 	sweep := func(status float64) error {
 		t.Helper()
 		var err error

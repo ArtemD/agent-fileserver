@@ -263,9 +263,9 @@ func TestLifecycleAuthorizeRefusesExpiredRelease(t *testing.T) {
 
 func TestLifecycleSweepExpiredDeletesOnlyExpired(t *testing.T) {
 	f := lifecycleAPI(t, func(c *apiConfig) { c.DefaultExpiryDays = 60 })
-	expired, _ := mcpView(t, f, "publish_files", fileArgs("a.txt", "a", map[string]any{"password": "visitor-password"}))
-	future, _ := mcpView(t, f, "publish_files", fileArgs("a.txt", "a", nil))
-	never, _ := mcpView(t, f, "publish_files", fileArgs("a.txt", "a", map[string]any{"expires_in_days": 0}))
+	expired, _ := mcpView(t, f, "publish_files", fileArgs("a.txt", "a", map[string]any{"password": "visitor-password", "after_expiry": "delete"}))
+	future, _ := mcpView(t, f, "publish_files", fileArgs("a.txt", "a", map[string]any{"after_expiry": "delete"}))
+	never, _ := mcpView(t, f, "publish_files", fileArgs("a.txt", "a", map[string]any{"expires_in_days": 0, "after_expiry": "delete"}))
 	past := time.Now().Add(-time.Minute)
 	if _, err := f.a.s.setExpiry(expired.Token, &past); err != nil {
 		t.Fatal(err)
@@ -304,7 +304,7 @@ func TestLifecycleSweepExpiredDeletesOnlyExpired(t *testing.T) {
 }
 
 func TestLifecycleDeleteExpiredRechecksUnderLock(t *testing.T) {
-	f := lifecycleAPI(t, func(c *apiConfig) { c.DefaultExpiryDays = 60 })
+	f := lifecycleAPI(t, func(c *apiConfig) { c.DefaultExpiryDays, c.DefaultAfterExpiry = 60, "delete" })
 	v, _ := mcpView(t, f, "publish_files", fileArgs("a.txt", "a", nil))
 	past := time.Now().Add(-time.Minute)
 	if _, err := f.a.s.setExpiry(v.Token, &past); err != nil {
@@ -516,7 +516,7 @@ func TestLifecycleListReleasesTotals(t *testing.T) {
 	b, _ := mcpView(t, f, "publish_files", fileArgs("b.txt", "1234567", map[string]any{"expires_in_days": 30}))
 	c, _ := mcpView(t, f, "publish_files", fileArgs("c.txt", "123", map[string]any{"expires_in_days": 0}))
 	d, _ := mcpView(t, f, "publish_files", fileArgs("d.txt", "1", nil))
-	past := time.Now().Add(-time.Hour) // expired, not yet swept: still counted, and expiring
+	past := time.Now().Add(-time.Hour) // expired and kept: still counted, but no longer expiring
 	if _, err := f.a.s.setExpiry(d.Token, &past); err != nil {
 		t.Fatal(err)
 	}
@@ -527,6 +527,8 @@ func TestLifecycleListReleasesTotals(t *testing.T) {
 		Total    int64         `json:"total_bytes"`
 		Trunc    bool          `json:"truncated"`
 		Expiring int           `json:"expiring_within_7_days"`
+		Expired  int           `json:"expired_count"`
+		Gone     int64         `json:"expired_bytes"`
 	}
 	check := func(raw []byte) {
 		t.Helper()
@@ -534,7 +536,7 @@ func TestLifecycleListReleasesTotals(t *testing.T) {
 		if err := json.Unmarshal(raw, &l); err != nil {
 			t.Fatalf("list_releases is not an object: %.300s (%v)", raw, err)
 		}
-		if l.Count != 4 || len(l.Releases) != 4 || l.Total != 5+7+3+1 || l.Trunc || l.Expiring != 2 {
+		if l.Count != 4 || len(l.Releases) != 4 || l.Total != 5+7+3+1 || l.Trunc || l.Expiring != 1 || l.Expired != 1 || l.Gone != 1 {
 			t.Fatalf("totals: %+v", l)
 		}
 		if !strings.Contains(string(raw), `"truncated":false`) {
@@ -728,7 +730,7 @@ func TestEnvExpiryDays(t *testing.T) {
 		want  int
 		fails bool
 	}{
-		{"", 60, false}, {"0", 0, false}, {"1", 1, false}, {"3650", 3650, false},
+		{"", 90, false}, {"0", 0, false}, {"1", 1, false}, {"3650", 3650, false},
 		{"-1", 0, true}, {"3651", 0, true}, {"x", 0, true}, {"1.5", 0, true}, {" 7", 0, true},
 	} {
 		t.Setenv(name, c.value)
@@ -746,7 +748,7 @@ func TestEnvExpiryDays(t *testing.T) {
 	if err := os.Unsetenv(name); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := envExpiryDays(name); err != nil || got != 60 {
+	if got, err := envExpiryDays(name); err != nil || got != 90 {
 		t.Fatalf("unset: %d %v", got, err)
 	}
 }

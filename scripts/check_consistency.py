@@ -330,7 +330,8 @@ if "workflow_call:" not in workflow:
 # 5. Container hardening and pinned images (from compose's own rendered config).
 # Empty values beat a local .env and behave like unset ones, so neither the shell
 # nor .env can switch a profile or the country source on in what is checked.
-env = dict(os.environ, FSERVER_DOMAIN="files.example.com", COMPOSE_PROFILES="", FSERVER_COUNTRY_SOURCE="")
+env = dict(os.environ, FSERVER_DOMAIN="files.example.com", COMPOSE_PROFILES="", FSERVER_COUNTRY_SOURCE="",
+           FSERVER_AFTER_EXPIRY="")
 # Explicit -f files: a local COMPOSE_FILE or override file cannot change what is
 # checked. Compose loads some other names by itself, so none may be tracked.
 extra = [p for p in tracked() if re.fullmatch(r"(docker-)?compose[^/]*\.ya?ml", p)
@@ -352,6 +353,9 @@ for mode, files in (("proxy", ["compose.yaml"]), ("direct", ["compose.yaml", "co
     if "geoip" in configs[0]["services"]:
         fail(f"{mode} mode: compose service geoip must run only with the geoip profile")
     services = configs[1]["services"]
+    # Deleting files is something an operator chooses, never the shipped default.
+    if services.get("api", {}).get("environment", {}).get("FSERVER_AFTER_EXPIRY") != "keep":
+        fail(f"{mode} mode: the API must keep expired releases by default (FSERVER_AFTER_EXPIRY keep)")
     # The updater talks to the internet, so it gets nothing else.
     geoip = services.get("geoip", {})
     network = configs[1].get("networks", {}).get("geoip", {})

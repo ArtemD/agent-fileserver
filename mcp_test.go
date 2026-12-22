@@ -804,7 +804,8 @@ func TestMCPDocumentation(t *testing.T) {
 	var info struct {
 		Limits map[string]int64
 		Upload map[string]int64
-		Expiry int `json:"default_expiry_days"`
+		Expiry int    `json:"default_expiry_days"`
+		After  string `json:"default_after_expiry"`
 		Visits struct {
 			Recording bool `json:"recording"`
 			Country   struct {
@@ -814,6 +815,10 @@ func TestMCPDocumentation(t *testing.T) {
 	}
 	if err := json.Unmarshal(mcpTool(t, f, "server_info", map[string]any{}, false), &info); err != nil {
 		t.Fatal(err)
+	}
+	// The shipped default never deletes anything.
+	if info.Expiry != 90 || info.After != "keep" {
+		t.Fatalf("default expiry %d and after_expiry %q", info.Expiry, info.After)
 	}
 	if dir := os.Getenv("FSERVER_TEST_DOCS_DIR"); dir != "" {
 		out, err := os.OpenFile(dir+"/contract.json", os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)

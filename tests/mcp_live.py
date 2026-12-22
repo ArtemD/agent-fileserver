@@ -19,8 +19,12 @@ Release lifecycle (issues #19-#22): default and explicit expiry with set_expiry,
 update in place with token, the disk block in server_info, the list_releases
 totals object and the public Cache-Control. Every listed release reports
 its url on the same origin as a fresh publish (issue #26). Real expiry
-deletion is covered by Go tests, not here. FSERVER_TEST_DEFAULT_EXPIRY_DAYS (default 60, the compose
-default) is the default_expiry_days this stack is expected to report.
+deletion is covered by Go tests; with FSERVER_DISPOSABLE_HOST=1 the suite also
+moves two of its own releases into the past, restarts the api service with
+FSERVER_TEST_COMPOSE (default `docker compose`) and checks that the kept one
+survives and the one set to delete is gone. FSERVER_TEST_DEFAULT_EXPIRY_DAYS
+(default 90) and FSERVER_TEST_DEFAULT_AFTER_EXPIRY (default keep), both the
+compose defaults, are what this stack is expected to report.
 MCP Apps panels (issues #23-#25): ui:// resources over resources/list and
 resources/read, the tool-to-panel links in tools/list, upload_from_computer, and
 CORS on /_upload (preflight and a cross-origin PUT with a ticket). The panels'
@@ -66,7 +70,9 @@ import zlib
 
 BASE = os.environ.get("FSERVER_TEST_BASE", "http://localhost:8000").rstrip("/")
 RESOLVE = os.environ.get("FSERVER_TEST_RESOLVE")
-EXPECT_EXPIRY_DAYS = int(os.environ.get("FSERVER_TEST_DEFAULT_EXPIRY_DAYS", "60"))
+EXPECT_EXPIRY_DAYS = int(os.environ.get("FSERVER_TEST_DEFAULT_EXPIRY_DAYS", "90"))
+EXPECT_AFTER_EXPIRY = os.environ.get("FSERVER_TEST_DEFAULT_AFTER_EXPIRY", "keep")
+COMPOSE = shlex.split(os.environ.get("FSERVER_TEST_COMPOSE", "docker compose"))
 CLI = shlex.split(os.environ.get("FSERVER_TEST_ADMIN", "docker compose run --rm -T admin"))
 TOKEN = re.compile(r"[A-Za-z0-9_-]{22}\Z")
 KEY = re.compile(r"[A-Za-z0-9_-]{43}\Z")
@@ -894,6 +900,8 @@ class MCPLive(unittest.TestCase):
         me = self.tool("server_info", {})
         check(me.get("default_expiry_days") == EXPECT_EXPIRY_DAYS,
               "server_info default_expiry_days is not the expected %d" % EXPECT_EXPIRY_DAYS)
+        check(me.get("default_after_expiry") == EXPECT_AFTER_EXPIRY,
+              "server_info default_after_expiry is not the expected value")
         disk = me.get("disk")
         ints = ("free_bytes", "total_bytes", "reserve_bytes", "available_bytes",
                 "largest_file_upload_bytes", "largest_archive_upload_bytes")
@@ -1125,7 +1133,7 @@ class MCPLive(unittest.TestCase):
         result = self.tool("list_releases", {})
         check(isinstance(result, dict) and isinstance(result.get("releases"), list),
               "list_releases is not an object with releases")
-        for field in ("count", "total_bytes", "expiring_within_7_days"):
+        for field in ("count", "total_bytes", "expiring_within_7_days", "expired_count", "expired_bytes"):
             check(type(result.get(field)) is int and result[field] >= 0,
                   "list_releases " + field + " is not a non-negative integer")
         check(type(result.get("truncated")) is bool, "list_releases truncated is not a boolean")
@@ -1267,6 +1275,9 @@ class MCPLive(unittest.TestCase):
         limit = self.tool("server_info", {})["upload"]["max_bytes"]
         before = self.release_totals()["count"]
         result = self.tool("upload_from_computer", {})
+        check(result.get("after_expiry") == EXPECT_AFTER_EXPIRY
+              and result.get("default_after_expiry") == EXPECT_AFTER_EXPIRY,
+              "upload_from_computer does not show what happens after expiry")
         check(result.get("max_bytes") == limit and isinstance(result.get("status"), str)
               and result["status"] and isinstance(result.get("next"), str)
               and "begin_upload" in result["next"], "upload_from_computer result mismatch")
@@ -1864,6 +1875,79 @@ class MCPLive(unittest.TestCase):
         check(error.get("error") == "the agent key was revoked or expired before publishing; this call published nothing"
               and error.get("hint"), "revoked upload error mismatch")
         check(self.release_totals()["count"] == before, "a revoked key published")
+
+    def test_95_after_expiry_choices_and_confirmation(self):
+        view = self.publish()
+        token = view["token"]
+        check(view.get("after_expiry") == EXPECT_AFTER_EXPIRY and "expired" not in view,
+              "a new release does not show the server's after_expiry")
+        # An explicit date: a stack may default to releases that never expire.
+        chosen = self.publish(args=self.site_args(after_expiry="delete", expires_in_days=5))
+        check(chosen.get("after_expiry") == "delete"
+              and "deleted automatically" in chosen.get("notice", ""), "explicit delete was not stored")
+        kept = self.tool("set_expiry", {"token": chosen["token"], "expires_in_days": 5, "after_expiry": "keep"})
+        check(kept.get("after_expiry") == "keep" and "kept" in kept.get("notice", ""),
+              "set_expiry did not change the choice to keep")
+        check(self.tool_error("set_expiry", {"token": token, "expires_in_days": 5, "after_expiry": "never"})["error"]
+              == "after_expiry must be keep or delete", "an unknown after_expiry was not refused")
+        # Choosing deletion asks the person; keep never does.
+        args = {"token": token, "expires_in_days": 5, "after_expiry": "delete"}
+        asked = self.confirm_call("set_expiry", args)
+        check(asked.get("resultType") == "input_required" and asked.get("requestState"),
+              "set_expiry choosing delete was not confirmed")
+        self.confirm_call("set_expiry", args, {"action": "decline"}, asked["requestState"])
+        check(self.tool("release_info", {"token": token}).get("expires_at") == view["expires_at"],
+              "a declined set_expiry changed the release")
+        done = self.confirm_call("set_expiry", args, {"action": "accept", "content": {"confirm": True}},
+                                 asked["requestState"])
+        check(done.get("resultType") == "complete" and not done.get("isError")
+              and self.tool("release_info", {"token": token}).get("after_expiry") == "delete",
+              "a confirmed set_expiry did not choose delete")
+        keep = self.confirm_call("set_expiry", dict(args, after_expiry="keep"))
+        check(keep.get("resultType") == "complete" and not keep.get("isError"),
+              "set_expiry keeping a release asked for confirmation")
+
+    def compose(self, args, stage):
+        result = subprocess.run([*COMPOSE, *args], capture_output=True, timeout=120)
+        check(result.returncode == 0, stage)
+
+    def test_96_kept_expired_release_survives_a_restart(self):
+        if os.environ.get("FSERVER_DISPOSABLE_HOST") != "1":
+            self.skipTest("moves releases into the past and restarts the api: disposable stacks only")
+        password = secrets.token_urlsafe(18)
+        # Both need a date to move; the stack's default may be none.
+        kept = self.publish(args=self.site_args(password=password, after_expiry="keep", expires_in_days=1))
+        deleted = self.publish(args=self.site_args(after_expiry="delete", expires_in_days=1))
+        for view in (kept, deleted):
+            # Only the manifest of this test's own release is edited.
+            path = "/var/lib/agent-fileserver/manifests/" + view["token"] + ".json"
+            self.compose(["exec", "-T", "api", "sed", "-i",
+                          's/"expires_at":"[^"]*"/"expires_at":"2020-01-01T00:00:00Z"/', path],
+                         "could not move a fixture release into the past")
+        self.compose(["restart", "api"], "could not restart the api service")
+        deadline = time.monotonic() + 60
+        while True:
+            try:
+                listed = self.tool("list_releases", {})
+                tokens = {item["token"]: item for item in listed["releases"]}
+                if deleted["token"] not in tokens:
+                    break
+            except LiveFailure:
+                pass
+            check(time.monotonic() < deadline, "the release set to delete survived the restart sweep")
+            time.sleep(1)
+        item = tokens.get(kept["token"], {})
+        check(item.get("expired") is True and item.get("after_expiry") == "keep",
+              "the kept release is not listed as expired")
+        check(listed.get("expired_count", 0) >= 1, "expired_count does not count the kept release")
+        link = "/" + kept["token"] + "/index.html"
+        check(self.request(link, anonymous=True, password=password)[0] == 404,
+              "an expired release is still served")
+        restored = self.tool("set_expiry", {"token": kept["token"], "expires_in_days": 1, "after_expiry": "keep"})
+        check("expired" not in restored and restored.get("url") == kept.get("url"),
+              "set_expiry did not restore the release")
+        check(self.request(link, anonymous=True)[0] == 401, "the restored release lost its password")
+        self.public_bytes(kept["token"], "index.html", HTML, password=password)
 
     def test_98_ipv6_network_shares_the_failed_key_limit(self):
         def bad_key(address):

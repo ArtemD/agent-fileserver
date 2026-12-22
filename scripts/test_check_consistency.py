@@ -48,6 +48,8 @@ FAULTS = {
     "floating Caddy tag": (".github/workflows/test.yml", None, "\n# image: caddy:2\n", "not caddy:2"),
     "test grouping": (".github/workflows/test.yml", "github.sha", "github.ref", "concurrency block"),
     "security grouping": (".github/workflows/security.yml", "github.sha", "github.ref", "concurrency block"),
+    "deleting by default": ("compose.yaml", "FSERVER_AFTER_EXPIRY:-keep", "FSERVER_AFTER_EXPIRY:-delete",
+                            "keep expired releases by default"),
     "updater without profile": ("compose.yaml", "    profiles: [geoip]\n", "", "only with the geoip profile"),
     "updater on host network": ("compose.yaml", UPDATER_NETWORK, "    network_mode: host\n", "only the geoip network"),
     "updater on edge network": ("compose.yaml", UPDATER_NETWORK, "    networks: [geoip, edge]\n",

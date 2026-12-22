@@ -40,8 +40,11 @@ type apiConfig struct {
 	PublishLimit    int    `json:"publish_limit"`
 	// DefaultExpiryDays applies to new releases published without
 	// expires_in_days; 0 means they never expire. The serve command defaults
-	// it to 60 (FSERVER_DEFAULT_EXPIRY_DAYS).
+	// it to 90 (FSERVER_DEFAULT_EXPIRY_DAYS).
 	DefaultExpiryDays int `json:"default_expiry_days"`
+	// DefaultAfterExpiry is stored on new releases published without
+	// after_expiry: keep (also when empty) or delete (FSERVER_AFTER_EXPIRY).
+	DefaultAfterExpiry string `json:"default_after_expiry"`
 	// DisableVisits stops recording new visits (FSERVER_RECORD_VISITS=false).
 	DisableVisits bool `json:"-"`
 	// CountryFile is the local country database; empty takes the country from
@@ -56,9 +59,33 @@ type releaseView struct {
 	manifest
 	Protected bool   `json:"protected"`
 	Username  string `json:"username,omitempty"`
+	// AfterExpiry ("keep" or "delete") and Expired are worked out for each
+	// response and never stored: older versions refuse a replay record with
+	// fields they do not know. AfterExpiry also hides the manifest's field.
+	AfterExpiry string `json:"after_expiry,omitempty"`
+	Expired     bool   `json:"expired,omitempty"`
 	// Notice is set on publish, update and set_expiry results: one sentence
-	// on when the release is deleted and how to change that.
+	// on when the link stops working and how to change that.
 	Notice string `json:"notice,omitempty"`
+}
+
+// releaseViewOf builds every release view a response or record carries. now is
+// the server's time for the whole response.
+func releaseViewOf(m manifest, p accessPolicy, now time.Time) releaseView {
+	after, expired := m.afterExpiry(), m.expired(now)
+	// Every release a key sees is its own account's: the owner is not shown.
+	m.Owner, m.Revision, m.AfterExpiry = "", "", ""
+	v := releaseView{manifest: m, Protected: p.Protected, AfterExpiry: after, Expired: expired}
+	if p.Protected {
+		v.Username = "viewer"
+	}
+	return v
+}
+
+// stored is the view as an idempotency record holds it.
+func (v releaseView) stored() releaseView {
+	v.AfterExpiry, v.Expired = "", false
+	return v
 }
 
 // listedRelease is a release in list_releases only. It is never stored: an
@@ -120,6 +147,9 @@ type uploadMetadata struct {
 	// ExpiresInDays: nil is the server default for a new release and keeps
 	// the current expiry on an update; 0 never expires.
 	ExpiresInDays *int `json:"expires_in_days,omitempty"`
+	// AfterExpiry: nil is likewise the server default or the current choice.
+	// It is resolved only after hashing, so the digest is what the client sent.
+	AfterExpiry *string `json:"after_expiry,omitempty"`
 }
 
 func newAPIServer(s *store, tokens *tokenStore, cfg apiConfig) (*apiServer, error) {
@@ -147,6 +177,12 @@ func newAPIServer(s *store, tokens *tokenStore, cfg apiConfig) (*apiServer, erro
 	}
 	if cfg.PublishLimit == 0 {
 		cfg.PublishLimit = 30
+	}
+	if cfg.DefaultAfterExpiry == "" {
+		cfg.DefaultAfterExpiry = defaultAfterExpiry
+	}
+	if !validAfterExpiry(cfg.DefaultAfterExpiry) {
+		return nil, fmt.Errorf("invalid default after_expiry")
 	}
 	if cfg.MaxUploadBytes < 1 || cfg.MaxExtractBytes < 1 || cfg.MaxEntries < 1 || cfg.MaxEntries > 1000000 || cfg.PublishLimit < 1 || cfg.MaxUploadBytes > 1<<40 || cfg.MaxExtractBytes > 1<<40 || cfg.DefaultExpiryDays < 0 || cfg.DefaultExpiryDays > maxExpiryDays {
 		return nil, fmt.Errorf("invalid API limits")
@@ -572,7 +608,7 @@ func (a *apiServer) ServeHTTP(out http.ResponseWriter, r *http.Request) {
 		}
 		apiJSON(w, 200, map[string]any{"version": buildVersion, "namespace": a.cfg.Namespace, "agent": identity.Label, "account": identity.Account,
 			"level": identity.Level, "domain": a.domainInfo(identity.Account),
-			"default_expiry_days": a.cfg.DefaultExpiryDays, "disk": disk,
+			"default_expiry_days": a.cfg.DefaultExpiryDays, "default_after_expiry": a.cfg.DefaultAfterExpiry, "disk": disk,
 			"visits": map[string]any{"recording": !a.cfg.DisableVisits, "max_visits": visitMaxStored, "max_days": visitMaxDays, "country": a.country.status()},
 			"limits": map[string]any{"max_upload_bytes": mcpLimits.MaxUploadBytes, "max_extract_bytes": mcpLimits.MaxExtractBytes, "max_entries": mcpLimits.MaxEntries, "min_free_bytes": a.cfg.MinFreeBytes, "min_free_inodes": minFreeInodes, "publish_limit": a.cfg.PublishLimit, "publish_window_seconds": 3600, "request_timeout_seconds": 170},
 			"upload": map[string]any{"max_bytes": a.cfg.MaxUploadBytes, "max_extract_bytes": a.cfg.MaxExtractBytes, "max_entries": a.cfg.MaxEntries, "ticket_seconds": int(uploadTicketTTL / time.Second), "max_pending_tickets": uploadMaxPending}})
@@ -660,7 +696,7 @@ func (a *apiServer) ServeHTTP(out http.ResponseWriter, r *http.Request) {
 	case "":
 		if r.Method == "GET" {
 			operation = "info"
-			v, e := a.view(m)
+			v, e := a.view(m, time.Now())
 			if e != nil {
 				apiError(w, 500, id, "could not read release policy")
 				return
@@ -701,7 +737,7 @@ func (a *apiServer) ServeHTTP(out http.ResponseWriter, r *http.Request) {
 		a.password(w, r, id, m, suffix == "password/reset")
 	case "expiry":
 		operation = "expiry"
-		a.expiry(w, r, id, m)
+		a.expiry(w, r, id, m, confirmation)
 	}
 }
 
@@ -724,21 +760,40 @@ func (a *apiServer) expiresAt(days *int, update bool, now time.Time) (at *time.T
 	return &t, false, true
 }
 
-// expiryNotice tells the agent, in the result it reads anyway, when the
-// release will be deleted and how to keep it.
+// expiryNotice tells the agent, in the result it reads anyway, when the link
+// stops working, what happens to the files then and how to change that.
 func expiryNotice(m manifest, now time.Time) string {
+	deletes := m.afterExpiry() == afterExpiryDelete
 	if m.ExpiresAt == nil {
-		return "This release does not expire: it stays online until delete_release. Call set_expiry with expires_in_days to have it deleted automatically."
+		notice := "This release does not expire: it stays online until delete_release. Call set_expiry with expires_in_days to give it an expiry date."
+		if deletes {
+			notice += " It is set to be deleted after expiry, so it would then be deleted on that date."
+		}
+		return notice
+	}
+	at := m.ExpiresAt.UTC().Format(time.RFC3339)
+	if m.expired(now) {
+		if deletes {
+			return fmt.Sprintf("This release expired at %s and is about to be deleted. "+
+				"If the user still needs it, call set_expiry with expires_in_days at once.", at)
+		}
+		return fmt.Sprintf("This link stopped working at %s; the release is kept on the server. "+
+			"Call set_expiry with expires_in_days to make it work again (0 = forever).", at)
 	}
 	days := int((m.ExpiresAt.Sub(now) + 24*time.Hour - time.Second) / (24 * time.Hour))
-	return fmt.Sprintf("This release will be deleted automatically at %s (in %d days). "+
-		"If it must stay online longer, call set_expiry with a larger expires_in_days, or 0 to keep it forever; "+
-		"tell the user when the link stops working.", m.ExpiresAt.UTC().Format(time.RFC3339), max(days, 0))
+	outcome := "This link stops working at %s (in %d days); the release is then kept on the server, not deleted. "
+	if deletes {
+		outcome = "This release will be deleted automatically at %s (in %d days). "
+	}
+	return fmt.Sprintf(outcome+
+		"If it must stay online longer, call set_expiry with a larger expires_in_days, or 0 to keep it online forever; "+
+		"tell the user when the link stops working.", at, max(days, 0))
 }
 
-func (a *apiServer) expiry(w http.ResponseWriter, r *http.Request, id string, m manifest) {
+func (a *apiServer) expiry(w http.ResponseWriter, r *http.Request, id string, m manifest, confirmation *releaseConfirmation) {
 	var body struct {
-		ExpiresInDays *int `json:"expires_in_days"`
+		ExpiresInDays *int    `json:"expires_in_days"`
+		AfterExpiry   *string `json:"after_expiry"`
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 16384)
 	if e := decodeJSON(r.Body, &body); e != nil || body.ExpiresInDays == nil {
@@ -750,17 +805,29 @@ func (a *apiServer) expiry(w http.ResponseWriter, r *http.Request, id string, m 
 		apiError(w, 400, id, "expires_in_days must be an integer from 0 to 3650")
 		return
 	}
-	m, e := a.s.setExpiry(m.Token, at)
-	if e != nil {
+	if body.AfterExpiry != nil && !validAfterExpiry(*body.AfterExpiry) {
+		apiError(w, 400, id, "after_expiry must be keep or delete")
+		return
+	}
+	m, e := a.s.setExpiryConfirmed(m.Token, at, body.AfterExpiry, confirmation)
+	switch {
+	case errors.Is(e, errConfirmationChanged):
+		apiError(w, 409, id, "release changed since confirmation")
+		return
+	case errors.Is(e, errPolicyUnreadable):
+		apiError(w, 500, id, "could not read release policy")
+		return
+	case e != nil:
 		apiError(w, 500, id, "could not update release expiry")
 		return
 	}
-	v, e := a.view(m)
+	now := time.Now()
+	v, e := a.view(m, now)
 	if e != nil {
 		apiError(w, 500, id, "could not read release policy")
 		return
 	}
-	v.Notice = expiryNotice(m, time.Now())
+	v.Notice = expiryNotice(m, now)
 	apiJSON(w, 200, v)
 }
 
@@ -772,8 +839,9 @@ func (a *apiServer) checkLifecycle(meta uploadMetadata, account string, retry bo
 		if !validToken(meta.Token) {
 			return 400, "invalid release token"
 		}
-		// An expired release is gone unless the update gives a new expiry. A
-		// retry may only be answered from its record, so it passes.
+		// An update reaches an expired release only with a new expiry, so that
+		// it never publishes to a dead link. A retry may only be answered from
+		// its record, so it passes.
 		if m, e := a.s.info(meta.Token); e != nil || m.account() != account ||
 			!retry && meta.ExpiresInDays == nil && m.expired(time.Now()) {
 			return 404, "release not found"
@@ -781,6 +849,9 @@ func (a *apiServer) checkLifecycle(meta uploadMetadata, account string, retry bo
 	}
 	if _, _, ok := a.expiresAt(meta.ExpiresInDays, meta.Token != "", time.Now()); !ok {
 		return 400, "expires_in_days must be an integer from 0 to 3650"
+	}
+	if meta.AfterExpiry != nil && !validAfterExpiry(*meta.AfterExpiry) {
+		return 400, "after_expiry must be keep or delete"
 	}
 	return 0, ""
 }
@@ -869,12 +940,18 @@ func (a *apiServer) list(w http.ResponseWriter, id, account string) {
 	}
 	// Totals cover every active release of the account; the views are bounded for JSON
 	// serialization and MCP capture size: newest first, so the newest.
-	var total int64
-	expiring := 0
-	soon := time.Now().Add(7 * 24 * time.Hour)
+	var total, expiredBytes int64
+	expiring, expired := 0, 0
+	now := time.Now()
+	soon := now.Add(7 * 24 * time.Hour)
 	for _, m := range ms {
 		total += m.Bytes
-		if m.ExpiresAt != nil && m.ExpiresAt.Before(soon) {
+		switch {
+		case m.expired(now):
+			// Kept releases stay here, so they are not "expiring" for ever.
+			expired++
+			expiredBytes += m.Bytes
+		case m.ExpiresAt != nil && m.ExpiresAt.Before(soon):
 			expiring++
 		}
 	}
@@ -884,7 +961,7 @@ func (a *apiServer) list(w http.ResponseWriter, id, account string) {
 	}
 	views := make([]listedRelease, 0, len(ms))
 	for _, m := range ms {
-		v, e := a.view(m)
+		v, e := a.view(m, now)
 		item := listedRelease{releaseView: v}
 		if e != nil {
 			item.Access = "unknown"
@@ -895,7 +972,8 @@ func (a *apiServer) list(w http.ResponseWriter, id, account string) {
 		views = append(views, item)
 	}
 	out := map[string]any{"releases": views, "count": count, "total_bytes": total,
-		"truncated": count > len(views), "expiring_within_7_days": expiring}
+		"truncated": count > len(views), "expiring_within_7_days": expiring,
+		"expired_count": expired, "expired_bytes": expiredBytes}
 	// Nobody knows whose a damaged manifest is, so every account is told that
 	// its list may lack a release, and nothing else.
 	if len(unreadable) > 0 {
@@ -915,16 +993,9 @@ func (a *apiServer) reportOnce(token, problem string) {
 		auditLine("list", 500, "", token, problem)
 	}
 }
-func (a *apiServer) view(m manifest) (releaseView, error) {
+func (a *apiServer) view(m manifest, now time.Time) (releaseView, error) {
 	p, e := a.s.policy(m.Token)
-	// Every release a key sees is its own account's: the owner is not shown.
-	m.Owner = ""
-	m.Revision = ""
-	v := releaseView{manifest: m, Protected: p.Protected}
-	if p.Protected {
-		v.Username = "viewer"
-	}
-	return v, e
+	return releaseViewOf(m, p, now), e
 }
 func decodeJSON(r io.Reader, v any) error {
 	data, err := io.ReadAll(io.LimitReader(r, 16385))
@@ -984,11 +1055,7 @@ func (a *apiServer) password(w http.ResponseWriter, r *http.Request, id string, 
 		apiError(w, 500, id, "could not update release policy")
 		return
 	}
-	m.Owner, m.Revision = "", ""
-	v := releaseView{manifest: m, Protected: p.Protected}
-	if p.Protected {
-		v.Username = "viewer"
-	}
+	v := releaseViewOf(m, p, time.Now())
 	if reset {
 		apiJSON(w, 200, map[string]any{"release": v, "username": "viewer", "password": password})
 	} else {
@@ -1200,12 +1267,13 @@ func (a *apiServer) publishSpool(ctx context.Context, w http.ResponseWriter, id 
 			apiError(w, 409, id, "original release is no longer active")
 			return
 		}
-		view, viewErr := a.view(current)
+		now := time.Now()
+		view, viewErr := a.view(current, now)
 		if viewErr != nil {
 			apiError(w, 500, id, "could not read release policy")
 			return
 		}
-		view.Notice = expiryNotice(current, time.Now())
+		view.Notice = expiryNotice(current, now)
 		apiJSON(w, 201, view)
 		return
 	}
@@ -1289,6 +1357,10 @@ func (a *apiServer) publishSpool(ctx context.Context, w http.ResponseWriter, id 
 		opts.Policy = nil
 	}
 	opts.ExpiresAt, opts.KeepExpiry, _ = a.expiresAt(meta.ExpiresInDays, meta.Token != "", time.Now())
+	// A new release takes the server default; an update keeps its own choice.
+	if opts.AfterExpiry = meta.AfterExpiry; opts.AfterExpiry == nil && meta.Token == "" {
+		opts.AfterExpiry = &a.cfg.DefaultAfterExpiry
+	}
 	m, _, e := a.s.publishRelease(ctx, source, opts)
 	if e != nil && !intentMayExist { // Certainly nothing was published or recorded.
 		switch {
@@ -1318,7 +1390,8 @@ func (a *apiServer) publishSpool(ctx context.Context, w http.ResponseWriter, id 
 		return
 	}
 	record.State = "complete"
-	record.Release, e = a.view(m)
+	now := time.Now()
+	view, e := a.view(m, now)
 	if e != nil {
 		if rw, ok := w.(*apiResponse); ok {
 			rw.ambiguous = true
@@ -1326,7 +1399,8 @@ func (a *apiServer) publishSpool(ctx context.Context, w http.ResponseWriter, id 
 		apiError(w, 500, id, "publish outcome is ambiguous; list your uploads before retrying")
 		return
 	}
-	record.Release.Notice = expiryNotice(m, time.Now())
+	view.Notice = expiryNotice(m, now)
+	record.Release = view.stored()
 	if _, e = a.persistReplay(rp, record); e != nil {
 		if rw, ok := w.(*apiResponse); ok {
 			rw.ambiguous = true
@@ -1334,7 +1408,7 @@ func (a *apiServer) publishSpool(ctx context.Context, w http.ResponseWriter, id 
 		apiError(w, 500, id, "publish outcome is ambiguous; list your uploads before retrying")
 		return
 	}
-	apiJSON(w, 201, record.Release)
+	apiJSON(w, 201, view)
 }
 func (a *apiServer) bodyError(w http.ResponseWriter, id string, e error) {
 	var max *http.MaxBytesError
@@ -1654,13 +1728,15 @@ func (a *apiServer) rememberViewer(key [32]byte) {
 	a.viewerCache[key] = now.Add(10 * time.Minute)
 }
 
-// expirySweepInterval is how often the serve command deletes expired
-// releases. Visitors are refused at expiry regardless (authorize).
+// expirySweepInterval is how often the serve command deletes the expired
+// releases that are set to be deleted. Visitors are refused at expiry
+// regardless (authorize).
 const expirySweepInterval = 10 * time.Minute
 
-// sweepExpired deletes every release whose expires_at has passed and writes
-// one audit line per deletion, in the same shape as request audit lines. A
-// release with an unreadable manifest is reported and left in place.
+// sweepExpired deletes every release whose expires_at has passed and whose
+// after_expiry is delete, and writes one audit line per deletion, in the same
+// shape as request audit lines. A release with an unreadable manifest is
+// reported and left in place.
 func (a *apiServer) sweepExpired(now time.Time) (int, error) {
 	return a.sweepExpiredUntil(context.Background(), now)
 }
