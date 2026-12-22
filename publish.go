@@ -604,11 +604,13 @@ func (s *store) publishRelease(ctx context.Context, source string, o releaseOpti
 	// only private staging to remove here.
 	defer removeStage(r.dir)
 	name := pendingView
-	if o.Replace != "" {
+	if validToken(o.Replace) { // it names the copy's directory
 		name = o.Replace
 		if comments, err = s.updateNeedsView(ctx, o); err != nil {
 			return m, "", err
 		}
+	} else if o.Replace != "" {
+		comments = false // replaceLocked refuses it
 	}
 	if comments {
 		if err = s.stageView(ctx, r, name); err != nil {

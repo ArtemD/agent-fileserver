@@ -695,6 +695,9 @@ func (c *commentStore) addScreenshot(token string, data []byte, now time.Time) (
 }
 
 func (c *commentStore) image(token, id string) ([]byte, string, error) {
+	if !validToken(token) || !validToken(id) { // both name files
+		return nil, "", errCommentNotFound
+	}
 	for _, x := range commentExtensions {
 		data, err := readPrivateFile(filepath.Join(c.images(token), id+x.ext), commentImageStored)
 		if err == nil {
