@@ -106,7 +106,7 @@ class DeliveryTests(unittest.TestCase):
     def test_product_paths_need_owner_approval(self):
         for path in ("mcp.go", "upload.go", "publish.go", "archive_zip.go", "brand_new.go", "mcp_test.go",
                      "ui/bridge.js", "skills/publish-release/SKILL.md", "deploy/caddy/routes.caddy",
-                     "compose.yaml", "docker-compose.override.yml", "go.mod"):
+                     "compose.yaml", "docker-compose.override.yml", "go.mod", ".claude/skills/idea/SKILL.md"):
             for files in (dict(filename=path), dict(filename="docs/moved", previous_filename=path),
                           dict(filename=path, previous_filename="docs/moved")):
                 self.files = [files]

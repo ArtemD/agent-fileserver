@@ -374,7 +374,7 @@ for hook in (".githooks/commit-msg", ".githooks/pre-push"):
 issue_config = read(".github/ISSUE_TEMPLATE/config.yml")
 if "blank_issues_enabled: false" not in issue_config or "/security/advisories/new" not in issue_config:
     fail("issue forms must disable blank issues and route vulnerabilities to private advisories")
-for form in ("bug.yml", "change.yml"):
+for form in ("bug.yml", "change.yml", "idea.yml"):
     if "label: Public-repository check" not in read(".github/ISSUE_TEMPLATE/" + form):
         fail(f".github/ISSUE_TEMPLATE/{form} must keep the public-repository check")
 selftest = subprocess.run([sys.executable, "scripts/check_commits.py", "--self-test"], cwd=ROOT,
@@ -382,6 +382,8 @@ selftest = subprocess.run([sys.executable, "scripts/check_commits.py", "--self-t
 if selftest.returncode != 0:
     fail("scripts/check_commits.py --self-test failed: " + (selftest.stderr or selftest.stdout).strip()[-200:])
 agents, readme = read("AGENTS.md"), read("README.md")
+if ".claude/skills/idea/SKILL.md" not in tracked() or "(.claude/skills/idea/SKILL.md)" not in agents:
+    fail("AGENTS.md must link to the tracked idea workflow, .claude/skills/idea/SKILL.md")
 for path in workflows:
     name = Path(path).name
     if f"actions/workflows/{name}/badge.svg" not in readme:

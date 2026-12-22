@@ -356,6 +356,9 @@ workflow reruns the full test suite successfully. `server_info` reports the runn
 ## Contributing
 
 Check the [product goals](docs/GOALS.md) and [roadmap](docs/ROADMAP.md) before proposing a change.
+A thought that is not a plan yet fits the Idea issue form; browse
+[logged ideas](https://github.com/ArtemD/agent-fileserver/issues?q=is%3Aissue+label%3Aidea).
+An idea becomes a change only when the owner decides to build it.
 
 AI coding agents maintain this project for the owner. Read [AGENTS.md](AGENTS.md)
 before contributing. Start with a GitHub issue. Use `Refs #N` for intermediate

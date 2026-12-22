@@ -22,8 +22,9 @@ Merge commits and GitHub bot commits (Dependabot) are exempt.
 
 --verify-issues also asks GitHub (via `gh api`, REST only) that each referenced
 number is an issue, not a pull request, and that it fills every required field
-of one of the .github/ISSUE_TEMPLATE forms. Stdlib only; exit status 1 on any
-failure.
+of the bug or change form in .github/ISSUE_TEMPLATE. An issue that is still an
+idea (label `idea`) is refused: nobody has decided to build it. Stdlib only;
+exit status 1 on any failure.
 """
 
 import argparse
@@ -116,8 +117,9 @@ def required_fields(template_text):
 
 
 def templates():
+    """Forms that allow work to start; an idea must first become a change."""
     return {p.name: required_fields(p.read_text(encoding="utf-8"))
-            for p in sorted(TEMPLATES.glob("*.yml")) if p.name != "config.yml"}
+            for p in sorted(TEMPLATES.glob("*.yml")) if p.name not in ("config.yml", "idea.yml")}
 
 
 def issue_body_problems(body, forms):
@@ -136,6 +138,13 @@ def issue_body_problems(body, forms):
         return []
     name, gaps = min(missing.items(), key=lambda item: len(item[1]))
     return [f"issue does not follow a template; closest is {name}, missing: " + ", ".join(gaps)]
+
+
+def issue_problems(issue, forms):
+    if any(label["name"] == "idea" for label in issue.get("labels", [])):
+        return ["issue is still an idea; once the owner decides to build it, rewrite it to the "
+                "change form and replace the label idea with enhancement"]
+    return issue_body_problems(issue.get("body"), forms)
 
 
 def repo_from_gh():
@@ -172,7 +181,7 @@ class GitHub:
                     self.cache[number] = [f"#{number} is a pull request; reference its issue"]
                 else:
                     self.cache[number] = [f"#{number}: " + p
-                                          for p in issue_body_problems(issue.get("body"), self.forms)]
+                                          for p in issue_problems(issue, self.forms)]
         return self.cache[number]
 
 
@@ -314,6 +323,10 @@ def self_test():
     assert issue_body_problems(change.replace("### Problem", "### Other"), forms)
     assert issue_body_problems(change.replace("text", "_No response_", 1), forms)
     assert "missing:" in issue_body_problems("", forms)[0]
+    idea = "".join(f"### {f}\n\ntext\n\n" for f in required_fields((TEMPLATES / "idea.yml").read_text(encoding="utf-8")))
+    assert idea and issue_problems({"body": idea}, forms)
+    assert "still an idea" in issue_problems({"body": change, "labels": [{"name": "idea"}]}, forms)[0]
+    assert issue_problems({"body": change, "labels": [{"name": "enhancement"}]}, forms) == []
     assert gh_lookup_self_test() == "Owner/name"
     print("PASS: check_commits self-test")
     return 0

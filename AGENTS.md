@@ -46,6 +46,7 @@ an already running disposable test stack. Never set that flag on an install host
 |---|---|
 | `CLAUDE.md` | Imports this file so Claude Code loads the same rules |
 | `docs/GOALS.md`, `docs/ROADMAP.md` | Product scope, priorities and milestone evidence |
+| `.claude/skills/idea/SKILL.md` | Workflow for shaping an idea with the owner and logging it; not embedded in the server |
 | `CHANGELOG.md` | Keep a Changelog record per version; release notes are taken from it |
 | `compose.yaml`, `compose.direct.yaml`, `.env.example` | The deployment: services, hardening, volumes, config |
 | `Dockerfile` | Go service image (UID 10001), embeds `ui/` and `skills/`; Caddy uses the official image |
@@ -64,7 +65,7 @@ an already running disposable test stack. Never set that flag on an install host
 | `scripts/check_commits.py` | Commit guard: issue link, message format, noreply emails, docs in sync |
 | `.githooks/` | `commit-msg` and `pre-push` hooks that run `check_commits.py` |
 | `.github/workflows/` | `test.yml` (actionlint, commits, unit, live stack), `security.yml` (govulncheck, CodeQL, weekly), `release.yml` (tag push or manual run on main → tests → verify main checks → GitHub release) |
-| `.github/ISSUE_TEMPLATE/` | Bug and change issue forms; vulnerabilities go to private advisories |
+| `.github/ISSUE_TEMPLATE/` | Bug, change and idea issue forms; vulnerabilities go to private advisories |
 | `main.go`, `cli_management.go` | Key admin CLI, `serve`, `healthcheck`, stale-socket recovery |
 | `mcp.go` | MCP tools; the only management surface |
 | `api.go` | Auth, rate limits, in-process release core, Caddy `forward_auth` endpoint (also refuses expired releases), expiry sweeper |
@@ -85,7 +86,7 @@ an already running disposable test stack. Never set that flag on an install host
 
 A change is not finished until **all** of these are updated in the same commit:
 
-0. **An issue.** Every change has a GitHub issue made from a form in
+0. **An issue.** Every change has a GitHub issue made from the bug or change form in
    `.github/ISSUE_TEMPLATE/`, opened before the work, and the commit closes it.
 1. **Code and tests together.** New or changed behaviour gets Go tests, and a
    live test in `tests/` when it is observable over HTTP/MCP or in the
@@ -209,6 +210,15 @@ owner-side commands the notes give, and never print or move keys. Finish by
 telling the owner, in plain words, what changed for them and anything only they
 can do (for example: give a teammate a key in their own account and revoke the
 old shared one). If a check fails, roll back as the notes say and report.
+
+## Ideas (when the owner is thinking out loud)
+
+When the owner brings a rough idea instead of a request to build, follow the
+[idea workflow](.claude/skills/idea/SKILL.md): interview, challenge, draft. In
+Claude Code, `/idea` starts it. Publish the idea as a public issue labelled
+`idea` only after the owner approves the exact final text. An idea is not
+permission to build: `check_commits.py` refuses commits that reference one until
+the owner chooses it and its issue is rewritten to the change form.
 
 ## Git: every change has an issue
 

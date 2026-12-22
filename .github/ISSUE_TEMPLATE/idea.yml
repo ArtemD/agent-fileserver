@@ -1,0 +1,42 @@
+name: Idea
+description: A thought worth keeping that nobody has decided to build yet.
+labels: [idea]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        An idea is not a plan. It is rewritten as a Change once the owner
+        decides to build it. This repository is public and issues are permanent:
+        use placeholders instead of real hostnames, release URLs, keys,
+        passwords or IPs.
+  - type: textarea
+    id: idea
+    attributes:
+      label: Idea
+      description: What is it, and what could someone do with it?
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: Why it matters
+      description: Who has the problem, what do they do today, and why does that fall short?
+    validations:
+      required: true
+  - type: textarea
+    id: smallest
+    attributes:
+      label: Smallest useful version
+      description: The least that would still be worth having.
+  - type: textarea
+    id: questions
+    attributes:
+      label: Objections and open questions
+      description: What speaks against it, and what is not known yet?
+  - type: checkboxes
+    id: hygiene
+    attributes:
+      label: Public-repository check
+      options:
+        - label: This issue contains no keys, passwords, release tokens, private hostnames, IPs or personal data.
+          required: true
