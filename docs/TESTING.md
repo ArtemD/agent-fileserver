@@ -133,6 +133,13 @@ handler completes (accept) or refuses (decline) the flow end to end. It also
 checks that an owner can confirm deletion when the release's private access
 policy is missing or malformed.
 
+`arguments_test.go` covers the publishing arguments: every publish tool refuses
+an empty `password`, `token` or `filename` and `null`, changing nothing; omitted
+arguments and an empty `label` keep their meaning; an invalid update never
+shows a confirmation prompt; and idempotency records written by 0.10.2 still
+replay. `mcp_live.py` repeats the empty-value refusals through Caddy, and
+`tests/ui_upload.test.mjs` checks that the panel leaves empty options out.
+
 `ui_test.go` covers the MCP Apps side: the three `ui://agent-fileserver/*`
 resources (MIME type `text/html;profile=mcp-app`, `_meta.ui` with
 `prefersBorder`, `clipboardWrite` and the upload panel's `csp.connectDomains`),

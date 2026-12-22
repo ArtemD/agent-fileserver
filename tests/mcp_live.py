@@ -1487,6 +1487,29 @@ class MCPLive(unittest.TestCase):
         check(self.tool("list_releases", {})["count"] == before + 1,
               "publishing twice with the same key created a duplicate release")
 
+    def test_42_empty_arguments_are_refused(self):
+        view = self.publish(args=self.site_args(expires_in_days=1))
+        token = view["token"]
+        before = self.release_totals()["count"]
+        ticket = {"size": len(HTML), "sha256": hashlib.sha256(HTML).hexdigest(),
+                  "idempotency_key": secrets.token_urlsafe(24)}
+        calls = [("publish_files", self.site_args(), ("password", "token")),
+                 ("publish_archive", {"idempotency_key": secrets.token_urlsafe(24),
+                                      "archive_base64": "AAAA"}, ("password", "token")),
+                 ("begin_upload", ticket, ("password", "token", "filename")),
+                 ("upload_from_computer", {}, ("password", "token"))]
+        for tool, arguments, names in calls:
+            for name in names:
+                body = self.tool_error(tool, {**arguments, name: ""})
+                check(body["error"] == name + " is empty; omit it instead",
+                      "empty argument not refused: " + tool + " " + name)
+        # An invalid update is refused before the user is asked anything.
+        asked = self.confirm_call("publish_files", self.site_args(token=token, password=""))
+        check(asked.get("isError") is True and not asked.get("inputRequests"),
+              "an invalid update asked for confirmation")
+        check(self.release_totals()["count"] == before, "a refused call published something")
+        self.public_bytes(token, "index.html", HTML)
+
     def confirm_call(self, tool, arguments, answer=None, state=None):
         params = {"name": tool, "arguments": arguments}
         if answer is not None:

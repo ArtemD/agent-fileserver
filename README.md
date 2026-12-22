@@ -257,6 +257,9 @@ bzip2, 7z and rar are refused with a clear error. When a publish is
 refused, the error names the offending file and reason and includes a `hint`
 with the next step for the agent ([errors](docs/MCP.md#errors)).
 
+Leave out options you do not want to set: an empty `password`, `token` or
+`filename` is refused, so an unset variable cannot make a release public.
+
 Every publish needs an `idempotency_key`. To retry within 24 hours, use the
 same agent key, idempotency key, bytes and options. With a different agent
 key, after 24 hours or if unsure, check `list_releases` first to avoid a duplicate.

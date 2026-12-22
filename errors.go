@@ -183,6 +183,13 @@ var errorHints = map[string]string{
 		"Each path is relative like 'css/site.css' with no leading '/', no '..', no '.' prefixes and no duplicates, and each file has exactly one of " +
 		"text (valid UTF-8) or content_base64 (standard padded base64, no line breaks).",
 
+	"password is empty; omit it instead": "An empty password was sent, often from an unset variable. To protect the release, send 8 to 72 UTF-8 bytes; " +
+		"otherwise leave password out: a new release is then public and an update keeps its current access. Nothing was changed or published.",
+	"token is empty; omit it instead": "An empty token was sent, often from an unset variable. To update a release, send its 22-character token " +
+		"from list_releases; leave token out only to publish a new release. Nothing was changed or published.",
+	"filename is empty; omit it instead": "To publish one file, send its name as filename; leave filename out to upload a ZIP, tar or tar.gz website. " +
+		"Nothing was changed or published.",
+
 	// Passwords.
 	"password must be 8 to 72 UTF-8 bytes without control characters": hintPassword,
 	"invalid viewer password":                       hintPassword,

@@ -22,6 +22,9 @@ release, or recover an interrupted publish.
   neither the file bytes nor an upload panel, explain what the user needs to
   supply or suggest a client with the upload panel.
 
+Leave out any option you do not want to set: an empty `password`, `token` or
+`filename` is refused.
+
 New releases are public unless the publish includes a visitor password. If
 the intended audience is unclear, ask before publishing. Keep management
 keys and upload tickets out of chat. When updating a shared release, use its

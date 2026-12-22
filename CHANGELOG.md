@@ -10,6 +10,18 @@ Each release on GitHub also lists every commit and the issues it closed.
 
 ## [Unreleased]
 
+### Changed
+
+- `Clients:` an empty `password`, `token` or `filename` is refused instead of
+  counting as omitted, so an unset variable cannot publish publicly or create a
+  second release. Leave the argument out; see [Upgrades](docs/INSTALL.md#upgrades)
+  ([#92](https://github.com/ArtemD/agent-fileserver/issues/92)).
+
+### Fixed
+
+- An update with invalid arguments is refused before the user is asked to confirm
+  it ([#92](https://github.com/ArtemD/agent-fileserver/issues/92)).
+
 ## [0.10.2] - 2026-12-22
 
 ### Changed

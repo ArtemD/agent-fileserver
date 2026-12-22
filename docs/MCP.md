@@ -91,6 +91,15 @@ fields, conditional rules and examples.
 
 ## Publishing
 
+**Leave out what you do not want to set.** An omitted argument and an empty
+string are different: `"password": ""`, `"token": ""` and, in `begin_upload`,
+`"filename": ""` are refused, so that an unset variable cannot publish a
+release publicly or create a second one. The errors are `password is empty; omit
+it instead`, `token is empty; omit it instead` and `filename is empty; omit it
+instead`; nothing is published or changed. This also applies to
+`upload_from_computer`. `null` is refused for every argument, and an empty
+`label` is valid.
+
 The host supplies actual content in tool arguments. For a few files:
 
 ```json
@@ -261,7 +270,7 @@ sends the raw bytes with a single `PUT`.
 | `size` | integer, required | Exact byte length, 1 to the upload maximum |
 | `sha256` | string, required | 64 lowercase hex characters of the file's SHA-256 |
 | `idempotency_key` | string, required | 16–128 characters of `[A-Za-z0-9_-]`, as for the publish tools |
-| `filename` | string, optional | Publish the bytes as one file of any type with this name, served with its content type (`index.html` makes a one-page website at the release root) (no `/`, no leading `.`, at most 255 bytes). Without it the bytes must be a ZIP, tar or tar.gz site archive, with the same rules as `publish_archive` |
+| `filename` | string, optional, not empty | Publish the bytes as one file of any type with this name, served with its content type (`index.html` makes a one-page website at the release root) (no `/`, no leading `.`, at most 255 bytes). Without it the bytes must be a ZIP, tar or tar.gz site archive, with the same rules as `publish_archive` |
 | `label` | string, optional | At most 200 characters |
 | `spa` | boolean, optional | Archives only; not allowed with `filename` |
 | `password` | string, optional | Visitor password, 8–72 UTF-8 bytes; the release is public without it |
@@ -468,7 +477,13 @@ The model chooses tool arguments, so text it reads could talk it into these;
 a confirmation can only come from the user.
 
 They are asked only when the request uses MCP **2026-07-28** and its `_meta`
-client capabilities declare form elicitation (as Claude does). Then:
+client capabilities declare form elicitation (as Claude does). The arguments
+of an update are checked first, including the base64 encoding, the
+`publish_files` paths and the decoded size limits, so a call with such an error
+is refused without a prompt. The content itself is checked after the answer, when
+it is unpacked: an archive that cannot be read, a file the publisher refuses or
+`spa` without a root `index.html` can still fail a confirmed update, which then
+changes nothing. Then:
 
 1. The server checks the token against the caller's account first. An unknown
    or other account's release is still `release not found`, with no prompt.

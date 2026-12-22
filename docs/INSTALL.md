@@ -270,6 +270,18 @@ rewritten. Links already handed out on the old domain keep working only while
 that hostname still reaches this server, so keep it pointed here (or redirect
 it) until those links have aged out.
 
+**Upgrading to the release with stricter publishing (0.11.0):** data and keys
+keep their format. Back up and upgrade as usual, and tell the owners of
+publishing clients what changes.
+
+- **Empty arguments.** An empty `password`, `token` or `filename` is refused; it
+  used to count as omitted. Make scripts and prompts leave the argument out.
+  Before that, look in `list_releases` for releases that an unset variable
+  published without a password or twice. To check: `publish_files` with
+  `"password": ""` answers `password is empty; omit it instead`.
+
+To roll back, check out the previous tag and rebuild as usual.
+
 **Upgrading to the release with redacted container logs (0.10.1):** before
 this release, Caddy's container log (`docker compose logs caddy`) could record
 a key sent in the `X-Auth-Token` header. The access log in `logs/` and keys sent

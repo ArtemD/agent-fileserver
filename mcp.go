@@ -21,6 +21,8 @@ import (
 	"path"
 	"reflect"
 	"strings"
+	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -213,9 +215,9 @@ func (a *apiServer) newMCPHandler() (http.Handler, error) {
 	}
 	publish := func() map[string]any {
 		return map[string]any{"label": map[string]any{"type": "string", "maxLength": 200, "description": "Optional; on an update an empty label keeps the current one."}, "spa": map[string]any{"type": "boolean"},
-			"password":        map[string]any{"type": "string", "description": "Optional visitor password, 8..72 UTF-8 bytes; not a management API key. On an update it replaces the password; omitted keeps the current access (remove_password makes a release public)."},
+			"password":        map[string]any{"type": "string", "minLength": 1, "description": "Optional visitor password, 8..72 UTF-8 bytes; not a management API key. An empty string is refused: omit it instead. On an update it replaces the password; omitted keeps the current access (remove_password makes a release public)."},
 			"idempotency_key": map[string]any{"type": "string", "minLength": 16, "maxLength": 128, "pattern": "^[A-Za-z0-9_-]+$"},
-			"token":           map[string]any{"type": "string", "pattern": "^[A-Za-z0-9_-]{22}$", "description": "Optional: update this existing release in place. Its token and root URL /TOKEN/ stay the same, so links keep working; the new content replaces the old atomically."},
+			"token":           map[string]any{"type": "string", "pattern": "^[A-Za-z0-9_-]{22}$", "description": "Optional (an empty string is refused): update this existing release in place. Its token and root URL /TOKEN/ stay the same, so links keep working; the new content replaces the old atomically."},
 			"expires_in_days": expiryDays(fmt.Sprintf("Optional: delete the release automatically after this many days; 0 = never. Omitted: the server default (default_expiry_days, now %d; 0 = never) for a new release; an update keeps the current expiry.", a.cfg.DefaultExpiryDays))}
 	}
 	lifecycle := " New releases never expire unless expires_in_days is set (1..3650 days)."
@@ -255,7 +257,7 @@ func (a *apiServer) newMCPHandler() (http.Handler, error) {
 	u := publish()
 	u["size"] = map[string]any{"type": "integer", "minimum": 1, "maximum": a.cfg.MaxUploadBytes, "description": "Exact byte length of the file (e.g. stat -c %s FILE)."}
 	u["sha256"] = map[string]any{"type": "string", "pattern": "^[0-9a-f]{64}$", "description": "Lowercase hex SHA-256 of the file (e.g. sha256sum FILE)."}
-	u["filename"] = map[string]any{"type": "string", "minLength": 1, "maxLength": 255, "description": "Publish the bytes as ONE file with this name (any type), served with its content type at /TOKEN/NAME, so browsers show HTML, PDFs, images and video inline. filename index.html publishes a one-page website at /TOKEN/. Omit for a ZIP, tar or tar.gz website archive."}
+	u["filename"] = map[string]any{"type": "string", "minLength": 1, "maxLength": 255, "description": "An empty string is refused. Publish the bytes as ONE file with this name (any type), served with its content type at /TOKEN/NAME, so browsers show HTML, PDFs, images and video inline. filename index.html publishes a one-page website at /TOKEN/. Omit for a ZIP, tar or tar.gz website archive."}
 	add("begin_upload", fmt.Sprintf("Start publishing a file too large to pass inline (up to %d MiB): returns a one-time HTTPS PUT URL and Authorization header, valid 30 minutes for one attempt. Then send the raw file from a shell, e.g. Claude's code sandbox, by running the returned command with FILE replaced by the path. The PUT response is the release, PUBLIC ON THE INTERNET unless a visitor password is supplied. Without filename the file must be a ZIP/tar/tar.gz site (flat or one wrapper folder; xz, zstd, bzip2, 7z, rar are refused; plain tar or zip -0 for already-compressed media); with filename it is one file served by its content type (filename index.html makes a one-page website at the release root). To retry within 24 hours, call begin_upload again with the same agent key, idempotency_key, bytes and options. Wait for the PUT response before reporting that the release was published.", a.cfg.MaxUploadBytes>>20)+lifecycle, mcpSchema(u, "size", "sha256", "idempotency_key"), false, true, false)
 	p = publish()
 	p["files"] = map[string]any{"type": "array", "minItems": 1, "maxItems": min(a.cfg.MaxEntries, mcpMaxFiles), "items": mcpSchema(map[string]any{
@@ -285,12 +287,63 @@ type mcpFile struct {
 type mcpPublishArgs struct {
 	Label          string    `json:"label,omitempty"`
 	SPA            bool      `json:"spa,omitempty"`
-	Password       string    `json:"password,omitempty"`
+	Password       *string   `json:"password,omitempty"`
 	IdempotencyKey string    `json:"idempotency_key"`
-	Token          string    `json:"token,omitempty"`
+	Token          *string   `json:"token,omitempty"`
 	ExpiresInDays  *int      `json:"expires_in_days,omitempty"`
 	ArchiveBase64  *string   `json:"archive_base64,omitempty"`
 	Files          []mcpFile `json:"files,omitempty"`
+}
+
+// publishOptions are the arguments the publishing tools share. Pointers keep
+// an omitted argument apart from an empty one, which is refused: an unset
+// variable must not publish publicly or create a second release.
+type publishOptions struct {
+	Label           string
+	SPA             bool
+	Password, Token *string
+	ExpiresInDays   *int
+}
+
+const viewerPasswordRule = "password must be 8 to 72 UTF-8 bytes without control characters"
+
+// checkPublishOptions is cheap (no password hashing, no store access), so it
+// runs before anything is asked or changed. It returns "" when all is well.
+func (a *apiServer) checkPublishOptions(o publishOptions) (int, string) {
+	if p := o.Password; p != nil {
+		if *p == "" {
+			return 400, "password is empty; omit it instead"
+		}
+		// The rules of makeAccessPolicy.
+		if !utf8.ValidString(*p) || len(*p) < 8 || len(*p) > 72 || strings.ContainsFunc(*p, unicode.IsControl) {
+			return 400, viewerPasswordRule
+		}
+	}
+	if t := o.Token; t != nil {
+		if *t == "" {
+			return 400, "token is empty; omit it instead"
+		}
+		if !validToken(*t) {
+			return 400, "invalid release token"
+		}
+	}
+	if _, _, ok := a.expiresAt(o.ExpiresInDays, o.Token != nil, time.Now()); !ok {
+		return 400, "expires_in_days must be an integer from 0 to 3650"
+	}
+	return 0, ""
+}
+
+// metadata is the release-core form of checked options. Its JSON is part of the
+// idempotency digest, so omitted arguments stay empty there.
+func (o publishOptions) metadata() uploadMetadata {
+	m := uploadMetadata{Label: o.Label, SPA: o.SPA, ExpiresInDays: o.ExpiresInDays}
+	if o.Password != nil {
+		m.Password = *o.Password
+	}
+	if o.Token != nil {
+		m.Token = *o.Token
+	}
+	return m
 }
 
 func mcpDecode(raw json.RawMessage, out any) error {
@@ -463,10 +516,13 @@ func (a *apiServer) mcpCall(ctx context.Context, name string, raw json.RawMessag
 		if mcpDecode(raw, &args) != nil {
 			return mcpFailure("invalid begin_upload arguments")
 		}
+		if _, msg := a.checkBeginUpload(args); msg != "" {
+			return mcpFailure(msg)
+		}
 		b, _ := json.Marshal(args)
-		if args.Token != "" {
+		if args.Token != nil {
 			var r *mcp.CallToolResult
-			ctx, r = a.mcpConfirm(ctx, confirmTarget{Tool: name, Token: args.Token}, func() [sha256.Size]byte {
+			ctx, r = a.mcpConfirm(ctx, confirmTarget{Tool: name, Token: *args.Token}, func() [sha256.Size]byte {
 				return sha256.Sum256(b)
 			})
 			if r != nil {
@@ -642,12 +698,42 @@ func (a *apiServer) mcpPublish(ctx context.Context, parent *http.Request, name s
 	if err != nil || !validIdempotency(args.IdempotencyKey) || !apiValidLabel(args.Label) {
 		return mcpFailure("invalid publish arguments; supply a URL-safe idempotency_key of 16..128 characters")
 	}
-	if len(args.Label) > 8192 || len(args.Password) > 72 {
+	if args.Password != nil && len(*args.Password) > 72 {
 		return mcpFailure("invalid metadata or viewer password")
 	}
-	if args.Token != "" {
+	options := publishOptions{Label: args.Label, SPA: args.SPA, Password: args.Password, Token: args.Token, ExpiresInDays: args.ExpiresInDays}
+	if _, msg := a.checkPublishOptions(options); msg != "" {
+		if msg == viewerPasswordRule {
+			msg = "invalid viewer password"
+		}
+		return mcpFailure(msg)
+	}
+	if name == "publish_archive" {
+		if args.ArchiveBase64 == nil || args.Files != nil || len(*args.ArchiveBase64) == 0 || int64(base64.StdEncoding.DecodedLen(len(*args.ArchiveBase64))) > min(a.cfg.MaxUploadBytes, int64(mcpMaxArchiveBytes))+2 {
+			return mcpFailure("invalid archive arguments or decoded archive exceeds limit")
+		}
+	} else if args.ArchiveBase64 != nil || len(args.Files) == 0 || len(args.Files) > min(a.cfg.MaxEntries, mcpMaxFiles) {
+		return mcpFailure("invalid files arguments or entry limit exceeded")
+	}
+	archive := func() io.Reader {
+		return &archiveBudgetReader{r: base64.NewDecoder(base64.StdEncoding.Strict(), strings.NewReader(*args.ArchiveBase64)), left: min(a.cfg.MaxUploadBytes, int64(mcpMaxArchiveBytes)), ctx: ctx}
+	}
+	if args.Token != nil {
+		// An update may ask the user first. Encoding and path errors must not
+		// wait for that answer, so read the content through once, keeping nothing.
+		if name == "publish_files" {
+			if err := a.mcpWriteFiles(ctx, io.Discard, args.Files); err != nil {
+				return mcpStagingFailure(err)
+			}
+		} else if _, err := io.Copy(io.Discard, archive()); errors.Is(err, errArchiveLimit) {
+			return mcpFailure("upload or archive limit exceeded")
+		} else if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return mcpFailure("request cancelled or timed out")
+		} else if err != nil {
+			return mcpFailureDetail("malformed archive", "", "the request body or archive could not be read")
+		}
 		var r *mcp.CallToolResult
-		ctx, r = a.mcpConfirm(ctx, confirmTarget{Tool: name, Token: args.Token}, func() [sha256.Size]byte {
+		ctx, r = a.mcpConfirm(ctx, confirmTarget{Tool: name, Token: *args.Token}, func() [sha256.Size]byte {
 			return confirmPublishDigest(args)
 		})
 		if r != nil {
@@ -656,14 +742,8 @@ func (a *apiServer) mcpPublish(ctx context.Context, parent *http.Request, name s
 	}
 	var artifact io.Reader
 	if name == "publish_archive" {
-		if args.ArchiveBase64 == nil || args.Files != nil || len(*args.ArchiveBase64) == 0 || int64(base64.StdEncoding.DecodedLen(len(*args.ArchiveBase64))) > min(a.cfg.MaxUploadBytes, int64(mcpMaxArchiveBytes))+2 {
-			return mcpFailure("invalid archive arguments or decoded archive exceeds limit")
-		}
-		artifact = &archiveBudgetReader{r: base64.NewDecoder(base64.StdEncoding.Strict(), strings.NewReader(*args.ArchiveBase64)), left: min(a.cfg.MaxUploadBytes, int64(mcpMaxArchiveBytes)), ctx: ctx}
+		artifact = archive()
 	} else {
-		if args.ArchiveBase64 != nil || len(args.Files) == 0 || len(args.Files) > min(a.cfg.MaxEntries, mcpMaxFiles) {
-			return mcpFailure("invalid files arguments or entry limit exceeded")
-		}
 		limits := a.mcpLimits()
 		if !a.diskOK(uint64(limits.MaxUploadBytes)+uint64(limits.MaxExtractBytes)*4, limits) {
 			return mcpFailure("insufficient free disk space")
@@ -675,16 +755,7 @@ func (a *apiServer) mcpPublish(ctx context.Context, parent *http.Request, name s
 		defer os.Remove(f.Name())
 		defer f.Close()
 		if err = a.mcpWriteFiles(ctx, f, args.Files); err != nil {
-			var ae *archiveError
-			switch {
-			case errors.As(err, &ae):
-				return mcpFailureDetail("invalid files", ae.entry, ae.reason)
-			case errors.Is(err, errArchiveLimit):
-				return mcpFailure("upload or archive limit exceeded")
-			case errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded):
-				return mcpFailure("request cancelled or timed out")
-			}
-			return mcpFailure("could not stage files")
+			return mcpStagingFailure(err)
 		}
 		if _, err = f.Seek(0, io.SeekStart); err != nil {
 			return mcpFailure("could not read staged files")
@@ -696,7 +767,7 @@ func (a *apiServer) mcpPublish(ctx context.Context, parent *http.Request, name s
 	var head bytes.Buffer
 	mw := multipart.NewWriter(&head)
 	p, _ := mw.CreateFormField("metadata")
-	meta, _ := json.Marshal(uploadMetadata{Label: args.Label, SPA: args.SPA, Password: args.Password, Token: args.Token, ExpiresInDays: args.ExpiresInDays})
+	meta, _ := json.Marshal(options.metadata())
 	_, _ = p.Write(meta)
 	_, _ = mw.CreateFormFile("artifact", "artifact")
 	header := append([]byte(nil), head.Bytes()...)
@@ -707,9 +778,22 @@ func (a *apiServer) mcpPublish(ctx context.Context, parent *http.Request, name s
 	return mcpAPIResult(w)
 }
 
-func (a *apiServer) mcpWriteFiles(ctx context.Context, f *os.File, files []mcpFile) error {
+func mcpStagingFailure(err error) *mcp.CallToolResult {
+	var ae *archiveError
+	switch {
+	case errors.As(err, &ae):
+		return mcpFailureDetail("invalid files", ae.entry, ae.reason)
+	case errors.Is(err, errArchiveLimit):
+		return mcpFailure("upload or archive limit exceeded")
+	case errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded):
+		return mcpFailure("request cancelled or timed out")
+	}
+	return mcpFailure("could not stage files")
+}
+
+func (a *apiServer) mcpWriteFiles(ctx context.Context, w io.Writer, files []mcpFile) error {
 	limit := min(a.cfg.MaxUploadBytes, int64(mcpMaxArchiveBytes))
-	tw := tar.NewWriter(&archiveBudgetWriter{w: f, left: limit})
+	tw := tar.NewWriter(&archiveBudgetWriter{w: w, left: limit})
 	var total int64
 	seen := make(map[string]bool)
 	for _, file := range files {
@@ -802,19 +886,20 @@ func (w *archiveBudgetWriter) Write(p []byte) (int, error) {
 // begin_upload with these options once the user picks a file.
 func (a *apiServer) mcpUploadPanel(raw json.RawMessage, account string) *mcp.CallToolResult {
 	var args struct {
-		Label         string `json:"label,omitempty"`
-		SPA           bool   `json:"spa,omitempty"`
-		Password      string `json:"password,omitempty"`
-		Token         string `json:"token,omitempty"`
-		ExpiresInDays *int   `json:"expires_in_days,omitempty"`
+		Label         string  `json:"label,omitempty"`
+		SPA           bool    `json:"spa,omitempty"`
+		Password      *string `json:"password,omitempty"`
+		Token         *string `json:"token,omitempty"`
+		ExpiresInDays *int    `json:"expires_in_days,omitempty"`
 	}
 	if mcpDecode(raw, &args) != nil || !apiValidLabel(args.Label) {
 		return mcpFailure("invalid upload_from_computer arguments")
 	}
-	if _, err := makeAccessPolicy(args.Password); err != nil {
-		return mcpFailure("password must be 8 to 72 UTF-8 bytes without control characters")
+	options := publishOptions{Label: args.Label, SPA: args.SPA, Password: args.Password, Token: args.Token, ExpiresInDays: args.ExpiresInDays}
+	if _, msg := a.checkPublishOptions(options); msg != "" {
+		return mcpFailure(msg)
 	}
-	if status, msg := a.checkLifecycle(uploadMetadata{Token: args.Token, ExpiresInDays: args.ExpiresInDays}, account); status != 0 {
+	if status, msg := a.checkLifecycle(options.metadata(), account); status != 0 {
 		return mcpFailure(msg)
 	}
 	return mcpResult(map[string]any{"status": "upload panel shown", "max_bytes": a.cfg.MaxUploadBytes,

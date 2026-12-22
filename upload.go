@@ -47,15 +47,52 @@ type uploadTicket struct {
 }
 
 type beginUploadRequest struct {
-	Size           int64  `json:"size"`
-	SHA256         string `json:"sha256"`
-	Filename       string `json:"filename,omitempty"`
-	Label          string `json:"label,omitempty"`
-	SPA            bool   `json:"spa,omitempty"`
-	Password       string `json:"password,omitempty"`
-	IdempotencyKey string `json:"idempotency_key"`
-	Token          string `json:"token,omitempty"`
-	ExpiresInDays  *int   `json:"expires_in_days,omitempty"`
+	Size           int64   `json:"size"`
+	SHA256         string  `json:"sha256"`
+	Filename       *string `json:"filename,omitempty"`
+	Label          string  `json:"label,omitempty"`
+	SPA            bool    `json:"spa,omitempty"`
+	Password       *string `json:"password,omitempty"`
+	IdempotencyKey string  `json:"idempotency_key"`
+	Token          *string `json:"token,omitempty"`
+	ExpiresInDays  *int    `json:"expires_in_days,omitempty"`
+}
+
+func (r beginUploadRequest) options() publishOptions {
+	return publishOptions{Label: r.Label, SPA: r.SPA, Password: r.Password, Token: r.Token, ExpiresInDays: r.ExpiresInDays}
+}
+
+// checkBeginUpload checks everything about the arguments alone. The MCP tool
+// runs it before asking the user, and the endpoint again.
+func (a *apiServer) checkBeginUpload(req beginUploadRequest) (int, string) {
+	sum, err := hex.DecodeString(req.SHA256)
+	if err != nil || len(sum) != sha256.Size || req.SHA256 != strings.ToLower(req.SHA256) {
+		return 400, "sha256 must be 64 lowercase hex characters"
+	}
+	if req.Size < 1 || req.Size > a.cfg.MaxUploadBytes {
+		return 413, "size must be between 1 byte and the server's upload limit"
+	}
+	if !validIdempotency(req.IdempotencyKey) {
+		return 400, "a URL-safe idempotency_key of 16 to 128 characters is required"
+	}
+	if !apiValidLabel(req.Label) {
+		return 400, "invalid label"
+	}
+	if status, msg := a.checkPublishOptions(req.options()); msg != "" {
+		return status, msg
+	}
+	if req.Filename != nil {
+		if *req.Filename == "" {
+			return 400, "filename is empty; omit it instead"
+		}
+		if !validUploadFilename(*req.Filename) {
+			return 400, "filename must be a plain file name without slashes, dot prefix, secrets or server-side script extensions"
+		}
+		if req.SPA {
+			return 422, "spa requires a website archive with a root index.html, not a single file"
+		}
+	}
+	return 0, ""
 }
 
 // uploadLimits are the extraction limits for one upload. A single file is
@@ -99,48 +136,28 @@ func (a *apiServer) beginUpload(w http.ResponseWriter, r *http.Request, id strin
 		apiError(w, 400, id, "invalid upload request")
 		return
 	}
-	sum, err := hex.DecodeString(req.SHA256)
-	if err != nil || len(sum) != sha256.Size || req.SHA256 != strings.ToLower(req.SHA256) {
-		apiError(w, 400, id, "sha256 must be 64 lowercase hex characters")
+	if status, msg := a.checkBeginUpload(req); msg != "" {
+		apiError(w, status, id, msg)
 		return
 	}
-	if req.Size < 1 || req.Size > a.cfg.MaxUploadBytes {
-		apiError(w, 413, id, "size must be between 1 byte and the server's upload limit")
-		return
-	}
-	if !validIdempotency(req.IdempotencyKey) {
-		apiError(w, 400, id, "a URL-safe idempotency_key of 16 to 128 characters is required")
-		return
-	}
-	if !apiValidLabel(req.Label) {
-		apiError(w, 400, id, "invalid label")
-		return
-	}
-	if _, err = makeAccessPolicy(req.Password); err != nil {
-		apiError(w, 400, id, "password must be 8 to 72 UTF-8 bytes without control characters")
-		return
-	}
-	meta := uploadMetadata{Label: req.Label, SPA: req.SPA, Password: req.Password, Token: req.Token, ExpiresInDays: req.ExpiresInDays}
+	meta := req.options().metadata()
 	if status, msg := a.checkLifecycle(meta, identity.Account); status != 0 {
 		apiError(w, status, id, msg)
 		return
 	}
-	single := req.Filename != ""
-	if single && !validUploadFilename(req.Filename) {
-		apiError(w, 400, id, "filename must be a plain file name without slashes, dot prefix, secrets or server-side script extensions")
-		return
+	filename := ""
+	if req.Filename != nil {
+		filename = *req.Filename
 	}
-	if single && req.SPA {
-		apiError(w, 422, id, "spa requires a website archive with a root index.html, not a single file")
-		return
-	}
+	single := filename != ""
 	limits := a.uploadLimits(req.Size, single)
 	if !a.diskOK(uploadReserve(req.Size, limits), limits) {
 		apiError(w, 507, id, "insufficient free disk space")
 		return
 	}
 	confirmation, _ := r.Context().Value(releaseConfirmationKey{}).(*releaseConfirmation)
-	t := uploadTicket{agentID: identity.ID, agentLabel: identity.Label, account: identity.Account, size: req.Size, filename: req.Filename,
+	sum, _ := hex.DecodeString(req.SHA256) // checked above
+	t := uploadTicket{agentID: identity.ID, agentLabel: identity.Label, account: identity.Account, size: req.Size, filename: filename,
 		key: req.IdempotencyKey, meta: meta, confirmation: confirmation}
 	copy(t.sha256[:], sum)
 	raw, expires, err := a.mintTicket(t, time.Now())

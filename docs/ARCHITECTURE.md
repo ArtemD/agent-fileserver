@@ -263,6 +263,9 @@ release changes between acceptance and the write, the action reports
 `release changed since confirmation`. With a ticket, HTTP 409 tells the client
 to call `begin_upload` again with the same arguments and idempotency key.
 
+An empty `password`, `token` or `filename` is refused, never read as omitted,
+and the arguments of an update are checked before the prompt.
+
 The server checks the caller's account before showing a prompt. Unknown and
 foreign releases return `release not found`. The prompt includes the release
 URL and a label of at most 80 characters without control or format characters.
