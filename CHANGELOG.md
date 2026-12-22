@@ -10,6 +10,8 @@ Each release on GitHub also lists every commit and the issues it closed.
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-22
+
 ### Changed
 
 - `Clients:` an empty `password`, `token` or `filename` is refused instead of
@@ -426,7 +428,8 @@ Each release on GitHub also lists every commit and the issues it closed.
   passwords, per-agent keys administered from the host, and hardened
   containers.
 
-[Unreleased]: https://github.com/ArtemD/agent-fileserver/compare/v0.10.2...HEAD
+[Unreleased]: https://github.com/ArtemD/agent-fileserver/compare/v0.11.0...HEAD
+[0.11.0]: https://github.com/ArtemD/agent-fileserver/compare/v0.10.2...v0.11.0
 [0.10.2]: https://github.com/ArtemD/agent-fileserver/compare/v0.10.1...v0.10.2
 [0.10.1]: https://github.com/ArtemD/agent-fileserver/compare/v0.10.0...v0.10.1
 [0.10.0]: https://github.com/ArtemD/agent-fileserver/compare/v0.9.0...v0.10.0
