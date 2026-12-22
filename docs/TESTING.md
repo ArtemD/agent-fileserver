@@ -160,6 +160,12 @@ argument or header requests replay-only mode, that clients without elicitation
 behave as before, and what the prompt says. `mcp_live.py` repeats a completed
 update through Caddy.
 
+`revoke_test.go` covers keys that stop working after a publish was accepted:
+revoked, expired or with an unreadable registry, before the publisher starts or
+just before activation, for new releases and updates through all three publish
+paths. Nothing is activated or recorded and the same idempotency key works once
+the key does. `mcp_live.py` revokes a key while its ticket upload is running.
+
 `ui_test.go` covers the MCP Apps side: the three `ui://agent-fileserver/*`
 resources (MIME type `text/html;profile=mcp-app`, `_meta.ui` with
 `prefersBorder`, `clipboardWrite` and the upload panel's `csp.connectDomains`),

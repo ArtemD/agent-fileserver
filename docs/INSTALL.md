@@ -126,7 +126,10 @@ Upgrading from an older version: see
 another account: create a new key in the target account. Releases stay in the
 account that published them, also after all its keys are revoked.
 
-Revocation is effective on the next request; no restart. The running API mounts
+Revocation is effective on the next request; no restart. A publish in progress is
+checked again just before it goes live and is refused if the key is no longer
+valid. A release that is already live stays; delete it with another key of the
+same account. The running API mounts
 the key registry read-only, so a compromised service cannot mint keys.
 
 ## Layout

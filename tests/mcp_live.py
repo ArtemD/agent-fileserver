@@ -49,6 +49,7 @@ import subprocess
 import lzma
 import tarfile
 import tempfile
+import time
 import unittest
 from urllib.parse import urlsplit
 import zipfile
@@ -343,7 +344,8 @@ class MCPLive(unittest.TestCase):
         number = self._testMethodName.split("_")[1]
         if number.isdigit() and int(number) >= 24:
             cls = type(self)
-            role = "names" if int(number) >= 90 else "lifecycle"
+            # "later" keeps its own publish_limit budget (30 per key per hour).
+            role = "later" if int(number) >= 94 else "names" if int(number) >= 90 else "lifecycle"
             if not getattr(cls, role + "_key", None):
                 setattr(cls, role + "_key", cls.create_key(cls.tag + "-" + role))
             main = cls.key
@@ -1775,6 +1777,41 @@ class MCPLive(unittest.TestCase):
         view = self.publish(args=args)
         for name in ("environment.js", "my.env.js", "env"):
             self.public_bytes(view["token"], name, name.encode())
+
+    def test_94_revoking_a_key_stops_its_running_upload(self):
+        # One publish attempt. The key's own label is revoked here.
+        label = self.tag + "-revoked-upload"
+        key = self.create_key(label)
+        data = b"revoked while uploading " * 4096
+        main, type(self).key = self.key, key
+        try:
+            ticket = self.begin_upload(len(data), hashlib.sha256(data).hexdigest(), filename="revoked.bin")
+        finally:
+            type(self).key = main
+        before = self.release_totals()["count"]
+        header = self.work / "revoked-upload.headers"
+        private_write(header, ("Authorization: Bearer " + self.ticket_secret(ticket) + "\n").encode())
+        args = ["curl", "-q", "--silent", "--max-time", "190", "--request", "PUT",
+                "--header", "@" + str(header), "--upload-file", "-", "--write-out", "\n%{http_code}"]
+        if RESOLVE:
+            args += ["--resolve", RESOLVE]
+        upload = subprocess.Popen(args + [BASE + "/_upload"], stdin=subprocess.PIPE,
+                                  stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        try:
+            upload.stdin.write(data[:len(data) // 2])
+            upload.stdin.flush()
+            time.sleep(1)  # the server has accepted the ticket and waits for the rest
+            self.command(["token", "revoke", label], "fixture credential revocation failed")
+            out, _ = upload.communicate(data[len(data) // 2:], timeout=200)
+        finally:
+            upload.kill()
+            upload.wait()
+        body, _, status = out.rpartition(b"\n")
+        check(status == b"401", "a revoked key's running upload was not refused")
+        error = json.loads(body)
+        check(error.get("error") == "the agent key was revoked or expired before publishing; this call published nothing"
+              and error.get("hint"), "revoked upload error mismatch")
+        check(self.release_totals()["count"] == before, "a revoked key published")
 
 
 if __name__ == "__main__":

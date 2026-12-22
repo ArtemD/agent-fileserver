@@ -139,6 +139,9 @@ var errorHints = map[string]string{
 	"too many authentication failures": "Too many invalid keys or tickets from this client in the last minute. Wait 60 seconds (Retry-After) and retry once with a valid credential; do not retry in a loop.",
 	"authentication required": "Send the agent key as 'Authorization: Bearer KEY', or as 'X-Auth-Token: KEY' when the MCP host reserves " +
 		"Authorization. Only the server owner can create keys (docker compose run --rm -T admin token create); never put a key in chat or tool arguments.",
+	"the agent key was revoked or expired before publishing; this call published nothing": "The key behind this publish stopped being usable " +
+		"while the server was working (revoked, expired, or the key registry cannot be read). Do not retry with it: ask the server owner " +
+		"for a working key, then check list_releases before publishing again.",
 	"a valid, unused upload ticket from begin_upload is required": "The upload ticket is missing, expired (tickets last 30 minutes), already used, " +
 		"or its agent key was revoked. Call begin_upload again and run the curl command it returns unchanged, including the Authorization header.",
 	"expected one JSON-RPC request object":                            "Send exactly one JSON-RPC 2.0 request object per HTTP POST. This is an MCP client problem, not a problem with your content.",

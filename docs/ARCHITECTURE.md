@@ -313,6 +313,14 @@ The management key still determines what the client can access.
 
 ## Credentials and privacy
 
+An accepted publish does not outlive its key. The publisher reads the registry
+again before it looks at the idempotency record, and again just before it writes
+the pending record and activates. A revocation or expiry that completes before
+that last read starts prevents activation, as does an unreadable registry; a
+later revocation does not undo a release. Nothing is recorded for a refused
+attempt. There is no notification of registry changes, so running requests are
+not cancelled.
+
 Named API keys have 256 random bits, independent revocation and optional expiry;
 the server registry stores only SHA-256 hashes. Each key manages its account's
 releases, not just releases created by that key. There is no remote

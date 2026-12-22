@@ -67,7 +67,11 @@ func TestStagedPublishRefusedWithoutDiskSpace(t *testing.T) {
 	limits := f.a.cfg
 	limits.MinFreeBytes = ^uint64(0)
 	w := httptest.NewRecorder()
-	f.a.publishSpool(context.Background(), w, requestID(), agentIdentity{ID: "agent", Account: defaultAccount}, requestID(),
+	identity, err := f.tokens.Authenticate(f.key, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.a.publishSpool(context.Background(), w, requestID(), identity, requestID(),
 		uploadMetadata{}, policy, spool, "digest", limits, nil, false)
 	if w.Code != 507 {
 		t.Fatalf("status %d: %s", w.Code, w.Body)

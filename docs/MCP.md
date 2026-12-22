@@ -89,6 +89,19 @@ fields, conditional rules and examples.
 
 <!-- END generated:tools -->
 
+## Revoked keys
+
+A revoked or expired key is refused on its next request. A publish that was
+already accepted is checked again when its bytes are in and once more just
+before activation, for new releases, updates and ticket uploads. If the key is
+no longer usable, or the key registry cannot be read, nothing is activated: a
+tool call returns an error result and a ticket `PUT` answers 401, both with
+`the agent key was revoked or expired before publishing; this call published
+nothing`. No attempt is recorded, so the `idempotency_key` stays usable for
+that key. The guarantee: a revocation that completes before the last read of
+the registry starts prevents activation. A later one does not undo a release;
+delete it with a working key of the same account.
+
 ## Publishing
 
 **Leave out what you do not want to set.** An omitted argument and an empty
@@ -315,7 +328,9 @@ Ticket rules:
 - Present it before `expires_at` ([ticket lifetime](#limits-and-real-client-testing)). It is single use: the first `PUT`
   that presents it consumes it, whatever the outcome.
 - At most 8 unused tickets exist at once; `begin_upload` returns an error when full.
-- It belongs to the key that minted it; revoking that key invalidates its tickets.
+- It belongs to the key that minted it; revoking that key invalidates its
+  tickets, including an upload that is already running (see
+  [Revoked keys](#revoked-keys)).
 - Accepted only on `/_upload` and only in `Authorization: Bearer`, never in
   `X-Auth-Token` or the URL. Management keys are refused on `/_upload`; tickets
   are refused on `/mcp`.
@@ -338,7 +353,7 @@ settings, even if the host later sends different tool inputs.
 |---|---|
 | 201 | Published or updated; the body is the release JSON |
 | 400 | Body shorter than declared, SHA-256 mismatch, `unsafe archive entry`, `unsupported archive format` or `malformed archive` (see Errors), or `Content-Length` differs from the declared size |
-| 401 | Ticket missing, unknown, used, expired or revoked, or a management key was sent (`WWW-Authenticate: Bearer`) |
+| 401 | Ticket missing, unknown, used, expired or revoked, a management key was sent, or the key was revoked or expired during the upload (`WWW-Authenticate: Bearer`) |
 | 404 | Another path, a query string, or an update whose `token` release no longer exists (`release not found`) |
 | 405 | Method other than `PUT` or `OPTIONS` |
 | 409 | Idempotency conflict, earlier outcome ambiguous, or `release changed since confirmation` |

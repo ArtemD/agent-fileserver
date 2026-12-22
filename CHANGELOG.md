@@ -39,6 +39,9 @@ Each release on GitHub also lists every commit and the issues it closed.
 
 ### Security
 
+- Revoking a key, or its expiry, also stops publishes the server had already
+  accepted, including running uploads. Before, they still went live
+  ([#94](https://github.com/ArtemD/agent-fileserver/issues/94)).
 - `Operators:` names ending in `.env`, in any letter case, are refused, and
   existing ones are no longer served. Find affected releases before upgrading;
   see [Upgrades](docs/INSTALL.md#upgrades)

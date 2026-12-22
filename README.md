@@ -151,7 +151,7 @@ Clients that only support OAuth, legacy SSE or local stdio servers can't connect
 
 ```sh
 docker compose run --rm -T admin token list            # labels, accounts, status, expiry; never secrets
-docker compose run --rm -T admin token revoke claude   # effective on the next request, no restart
+docker compose run --rm -T admin token revoke claude   # effective at once, also for uploads still running; no restart
 ```
 
 To rotate, create a new label in the same account, update the client, then

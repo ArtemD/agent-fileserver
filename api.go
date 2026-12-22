@@ -77,6 +77,8 @@ type apiServer struct {
 	uploadSlot        chan struct{}
 	// persistReplay is writeReplay; tests replace it to fail one write.
 	persistReplay func(string, apiReplay) (bool, error)
+	// keyActive is tokens.Active; tests replace it to revoke between checks.
+	keyActive func(id string, now time.Time) bool
 }
 type apiReplay struct {
 	Created      time.Time   `json:"created"`
@@ -127,6 +129,7 @@ func newAPIServer(s *store, tokens *tokenStore, cfg apiConfig) (*apiServer, erro
 	}
 	a := &apiServer{s: s, tokens: tokens, cfg: cfg, incoming: filepath.Join(s.root, "incoming"), state: filepath.Join(s.root, "api-state"), job: make(chan struct{}, 1), rates: map[string]apiRate{}}
 	a.persistReplay = a.writeReplay
+	a.keyActive = tokens.Active
 	a.bcryptJobs = make(chan struct{}, 4)
 	a.tickets = make(map[[32]byte]uploadTicket)
 	a.uploadSlot = make(chan struct{}, 1)
@@ -222,6 +225,8 @@ func (a *apiServer) cleanupReplays(now time.Time) error {
 	}
 	return nil
 }
+
+var errKeyInactive = errors.New("agent key is no longer active")
 
 // replayLifetime is how long an idempotency record answers retries.
 const replayLifetime = 24 * time.Hour
@@ -1028,7 +1033,17 @@ func spoolDigest(meta uploadMetadata) hash.Hash {
 // idempotency record, extraction, publisher validation and activation are the
 // same for MCP publishes and ticket uploads. The caller holds the publisher slot.
 // With replayOnly it only answers from the record and never publishes.
+// The key is checked again here and just before activation: a revocation that
+// completes before that last registry read starts prevents activation.
 func (a *apiServer) publishSpool(ctx context.Context, w http.ResponseWriter, id string, identity agentIdentity, key string, meta uploadMetadata, policy accessPolicy, f *os.File, digest string, limits apiConfig, confirmation *releaseConfirmation, replayOnly bool) {
+	refuseKey := func() {
+		w.Header().Set("WWW-Authenticate", "Bearer")
+		apiError(w, 401, id, "the agent key was revoked or expired before publishing; this call published nothing")
+	}
+	if !a.keyActive(identity.ID, time.Now()) {
+		refuseKey()
+		return
+	}
 	rp := a.replayPath(identity.ID, key)
 	old, e := readReplay(rp)
 	if e == nil && time.Since(old.Created) <= replayLifetime {
@@ -1131,6 +1146,10 @@ func (a *apiServer) publishSpool(ctx context.Context, w http.ResponseWriter, id 
 	var intentErr error
 	opts := releaseOptions{Label: meta.Label, SPA: meta.SPA, Policy: &policy, Replace: meta.Token, Owner: identity.Account,
 		Confirmation: confirmation, BeforeActivate: func() error {
+			// Before the record: a refused attempt leaves the key usable.
+			if !a.keyActive(identity.ID, time.Now()) {
+				return errKeyInactive
+			}
 			intentMayExist, intentErr = a.persistReplay(rp, record)
 			return intentErr
 		}}
@@ -1143,6 +1162,8 @@ func (a *apiServer) publishSpool(ctx context.Context, w http.ResponseWriter, id 
 	m, _, e := a.s.publishRelease(ctx, source, opts)
 	if e != nil && !intentMayExist { // Certainly nothing was published or recorded.
 		switch {
+		case errors.Is(e, errKeyInactive):
+			refuseKey()
 		case errors.Is(e, errConfirmationChanged):
 			apiError(w, 409, id, "release changed since confirmation")
 		case intentErr != nil:
