@@ -20,11 +20,12 @@ function makeFile(name, bytes) {
 }
 
 // setup opens the panel with a mock begin_upload and a mock PUT endpoint.
-async function setup({ begin, put, max = MAX, options, phone = 0 } = {}) {
+async function setup({ begin, put, max = MAX, options, phone = 0, openLink } = {}) {
   const begins = [];
   let n = 0;
   const panel = await openPanel("upload.html", {
     phone,
+    openLink,
     onCall(name, args) {
       begins.push({ name, args });
       if (begin) return begin(args, ++n);
@@ -86,6 +87,7 @@ function releaseView(extra = {}) {
 }
 
 const publishBtn = (f) => f.getByRole("button", { name: "Publish", exact: true });
+const updateBtn = (f) => f.getByRole("button", { name: "Upload a new version", exact: true });
 const text = (f) => f.evaluate(() => document.body.innerText);
 
 async function pick(t, path) {
@@ -149,7 +151,7 @@ const tests = {
     await pick(t, makeFile("site.zip", zipBytes));
     await f.getByLabel("Publish as one file").waitFor();
     assert.equal(t.begins.length, 0, "nothing is sent before Publish");
-    await publishBtn(f).click();
+    await updateBtn(f).click();
     await f.waitForSelector("#result");
     assert.equal(t.begins.length, 1);
     const b = t.begins[0];
@@ -263,7 +265,7 @@ const tests = {
       });
       const f = t.panel.frame;
       await pick(t, makeFile("site.zip", zipBytes));
-      await publishBtn(f).click();
+      await updateBtn(f).click();
       await f.getByRole("button", { name: "Try again" }).waitFor();
       const failed = await text(f);
       assert.match(failed, /release changed since confirmation/);
@@ -445,6 +447,49 @@ const tests = {
       // The refused PUT above is logged by the browser itself; nothing else may be.
       t.panel.errors.splice(0, t.panel.errors.length, ...t.panel.errors.filter((e) => !/status of 413/.test(e)));
       await finish(t);
+    }
+  },
+
+  "an update says what happens to access, and a new release is unchanged": async () => {
+    const kept = "Replaces the content. Access stays as it is.";
+    const changed = "Replaces the content. A new password will be set.";
+    const open = "Public on the internet: anyone with the link can open it.";
+    const set = "Visitors need the password you set.";
+    for (const phone of PHONES) {
+      for (const [options, want, button] of [
+        [{ token: TOKEN22 }, kept, "Upload a new version"],
+        [{ token: TOKEN22, password: PASSWORD }, changed, "Upload a new version"],
+        [{}, open, "Publish"],
+        [{ password: PASSWORD }, set, "Publish"],
+      ]) {
+        const t = await setup({ phone, options });
+        const f = t.panel.frame;
+        await pick(t, makeFile("site.zip", zipBytes));
+        await f.getByRole("button", { name: button, exact: true }).waitFor();
+        const out = await text(f);
+        for (const line of [kept, changed, open, set]) assert.equal(out.includes(line), line === want, line);
+        assert.equal(await f.locator("button.primary").textContent(), button);
+        await expectPhoneFit(t.panel, "ready: " + want);
+        await finish(t);
+      }
+    }
+  },
+
+  "a refused Open is shown, for a rejected request and an isError result": async () => {
+    for (const openLink of ["reject", "isError"]) {
+      for (const phone of PHONES) {
+        const t = await setup({ phone, openLink });
+        const f = t.panel.frame;
+        await pick(t, makeFile("site.zip", zipBytes));
+        await publishBtn(f).tap();
+        await f.locator("#result").waitFor();
+        for (const control of [f.getByRole("button", { name: "Open", exact: true }), f.locator("#result a")]) {
+          await control.tap();
+          await f.getByRole("status").filter({ hasText: "The host did not open the link." }).waitFor();
+          await expectPhoneFit(t.panel, "refused Open, " + openLink);
+        }
+        await finish(t);
+      }
     }
   },
 

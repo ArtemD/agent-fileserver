@@ -315,10 +315,12 @@ it outside the repository as above (CI uses `$RUNNER_TEMP/pw`). Use another
 
 - `ui_release.test.mjs`: link, access, size and dates, copy and open (including
   the withheld link when a URL is not under the base URL), the Keep 30 days,
-  1 year and forever buttons calling `set_expiry`, and errors shown with their
-  `hint`.
+  1 year and forever buttons (only those that extend the expiry) calling
+  `set_expiry`, a refused *Open*, and errors shown with their `hint`.
 - `ui_releases.test.mjs`: totals, filter, sort by newest, largest and expiring,
-  open, copy, keep forever, delete only after a confirming second click, and the
+  open, copy, keep forever, delete only after a deliberate second press (mouse,
+  touch and keyboard; double click, double tap and held keys do not delete;
+  focus; a fake clock drives the 500 ms guard and 5 s timeout), and the
   phone-width card layout (375px frame: no sideways scroll, every cell and
   button inside the frame, the table back at 760px).
 - All three walk every state on a phone: `openPanel(file, { phone })` opens the
@@ -335,7 +337,8 @@ it outside the repository as above (CI uses `$RUNNER_TEMP/pw`). Use another
 - `ui_upload.test.mjs`: pick or drop a file, SHA-256, the `begin_upload` call
   with the tool's options, the `PUT` with progress, the shown release, the
   message to the agent, archives as sites versus *Publish as one file*, and
-  refused or failed uploads. At both phone widths, a changed release shows the
+  refused or failed uploads, the wording and button for an update, and a refused
+  *Open*. At both phone widths, a changed release shows the
   server's retry hint and *Try again* asks for a fresh ticket with the same
   file and settings.
 - The card and dashboard tests check that tool data is rendered as text (a

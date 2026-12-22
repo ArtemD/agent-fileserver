@@ -76,6 +76,11 @@ const HOST_PAGE = `<!doctype html><html><body style="margin:0">
       } else {
         send({ jsonrpc: "2.0", id: m.id, result: {} });
       }
+    } else if (m.method === "ui/open-link" && window.__openLink === "reject") {
+      // A host refuses a link with a JSON-RPC error or with an isError result.
+      send({ jsonrpc: "2.0", id: m.id, error: { code: -32000, message: "open refused" } });
+    } else if (m.method === "ui/open-link" && window.__openLink === "isError") {
+      send({ jsonrpc: "2.0", id: m.id, result: { isError: true } });
     } else if (m.id !== undefined && typeof m.method === "string") {
       send({ jsonrpc: "2.0", id: m.id, result: {} });
     }
@@ -86,7 +91,11 @@ const HOST_PAGE = `<!doctype html><html><body style="margin:0">
 // onCall(name, args) returns a CallToolResult (use textResult).
 // phone: a width from PHONES opens it like a phone does: a touch screen with a
 // coarse pointer, a mobile viewport and the frame that wide.
-export async function openPanel(file, { onCall, hostContext = { theme: "light" }, base = BASE, phone = 0 } = {}) {
+// openLink: "reject" or "isError" makes the host refuse ui/open-link.
+// clock: true installs Playwright's fake clock, so a test can pause and advance
+// the panel's timers. While it is paused, animation frames (and so settle and
+// expectPhoneFit) wait for runFor.
+export async function openPanel(file, { onCall, hostContext = { theme: "light" }, base = BASE, phone = 0, openLink = "", clock = false } = {}) {
   const browser = await chromium.launch();
   openBrowsers.add(browser);
   const context = await browser.newContext(phone
@@ -102,8 +111,9 @@ export async function openPanel(file, { onCall, hostContext = { theme: "light" }
     if (!onCall) return textResult({ error: "no tool handler in test" }, true);
     return onCall(name, args);
   });
+  if (clock) await page.clock.install();
   await page.setContent(HOST_PAGE);
-  await page.evaluate((ctx) => { window.__hostContext = ctx; }, hostContext);
+  await page.evaluate(([ctx, mode]) => { window.__hostContext = ctx; window.__openLink = mode; }, [hostContext, openLink]);
   if (phone) {
     await page.evaluate((w) => { document.getElementById("app").style.width = w + "px"; }, phone);
   }

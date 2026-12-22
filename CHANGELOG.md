@@ -28,6 +28,10 @@ Each release on GitHub also lists every commit and the issues it closed.
 - Error hints for `begin_upload` list `token` and `expires_in_days`, and
   `publish_files` tells bad base64, cancellation and a server failure apart
   ([#87](https://github.com/ArtemD/agent-fileserver/issues/87)).
+- Panels: *Keep* offers only choices that make a link last longer, the upload
+  panel says what an update does to access, deleting needs a deliberate second
+  press, and a link the host refuses to open is reported
+  ([#86](https://github.com/ArtemD/agent-fileserver/issues/86)).
 
 ## [0.10.1] - 2026-12-22
 

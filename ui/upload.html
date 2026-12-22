@@ -226,7 +226,10 @@
     var what = singleFile()
       ? "Published as one file named " + f.name + "."
       : "Published as a website: the archive is unpacked.";
-    var who = s.opts.password ? "Visitors need the password you set." : "Public on the internet: anyone with the link can open it.";
+    var update = !!s.opts.token;
+    var who = update
+      ? "Replaces the content. " + (s.opts.password ? "A new password will be set." : "Access stays as it is.")
+      : s.opts.password ? "Visitors need the password you set." : "Public on the internet: anyone with the link can open it.";
     return el("div", { class: "card" },
       el("div", {}, el("span", { class: "name" }, f.name), " ", el("span", { class: "muted" }, fs.fmtBytes(f.size))),
       box ? el("label", { class: "check" }, box, "Publish as one file") : null,
@@ -235,7 +238,7 @@
       el("div", { class: "muted" }, who),
       s.notice ? el("div", { class: "muted", role: "status" }, s.notice) : null,
       el("div", { class: "row" },
-        el("button", { type: "button", class: "primary", onclick: start }, "Publish"),
+        el("button", { type: "button", class: "primary", onclick: start }, update ? "Upload a new version" : "Publish"),
         el("button", { type: "button", onclick: reset }, "Choose another file")));
   }
 
@@ -283,6 +286,14 @@
         setTimeout(function () { copyBtn.textContent = "Copy"; }, 1500);
       });
     } }, "Copy");
+    var openNote = el("div", { class: "muted", role: "status" });
+    function open() {
+      openNote.textContent = "";
+      fs.openLink(v.url).catch(function () {
+        openNote.textContent = "The host did not open the link.";
+        fs.resize();
+      });
+    }
     var meta = [];
     if (typeof v.files === "number") { meta.push(v.files + (v.files === 1 ? " file" : " files")); }
     if (typeof v.bytes === "number") { meta.push(fs.fmtBytes(v.bytes)); }
@@ -291,13 +302,14 @@
       el("div", { class: "row" },
         el("span", { class: "name grow" }, name),
         v.protected ? el("span", { class: "badge ok" }, "Password protected") : el("span", { class: "badge warn" }, "Public")),
-      safe ? el("div", { class: "mono" }, el("a", { href: v.url, target: "_blank", rel: "noopener noreferrer", onclick: function (e) { e.preventDefault(); fs.openLink(v.url).catch(noop); } }, v.url))
+      safe ? el("div", { class: "mono" }, el("a", { href: v.url, target: "_blank", rel: "noopener noreferrer", onclick: function (e) { e.preventDefault(); open(); } }, v.url))
            : el("div", { class: "error" }, "Link withheld: the server returned a URL outside this site."),
       el("div", { class: "muted" }, meta.join(" · ")),
       el("div", { class: "row" },
         safe ? copyBtn : null,
-        safe ? el("button", { type: "button", onclick: function () { fs.openLink(v.url).catch(noop); } }, "Open") : null,
-        el("button", { type: "button", onclick: reset }, "Upload another file")));
+        safe ? el("button", { type: "button", onclick: open }, "Open") : null,
+        el("button", { type: "button", onclick: reset }, "Upload another file")),
+      openNote);
   }
 
   // ---- Actions -----------------------------------------------------------

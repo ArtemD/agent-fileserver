@@ -389,9 +389,9 @@ keys and open the dashboard from the tool call.
 
 | Resource | Shown for | Content |
 |---|---|---|
-| `ui://agent-fileserver/release.html` | `publish_files`, `publish_archive`, `release_info`, `set_expiry`, `set_password`, `remove_password` | Release card: link with copy and open, access, size, dates, and expiry with *Keep 30 days*, *1 year* and *forever* buttons that call `set_expiry` |
-| `ui://agent-fileserver/releases.html` | `list_releases` | Dashboard: totals, filter, sort by newest, largest or expiring; per row open, copy, keep forever (`set_expiry` with 0) and delete (`delete_release`, after a confirming second click); below 700px wide each row is a stacked card |
-| `ui://agent-fileserver/upload.html` | `upload_from_computer` | Upload panel: the user drops or picks a file, the panel hashes it with SHA-256, calls `begin_upload` with the tool's options, sends the bytes with `PUT /_upload` and a progress bar, shows the release and tells the agent the URL |
+| `ui://agent-fileserver/release.html` | `publish_files`, `publish_archive`, `release_info`, `set_expiry`, `set_password`, `remove_password` | Release card: link with copy and open, access, size, dates, and expiry with *Keep 30 days*, *1 year* and *forever* buttons that call `set_expiry`. A button shows only if it would make the shown expiry later |
+| `ui://agent-fileserver/releases.html` | `list_releases` | Dashboard: totals, filter, sort by newest, largest or expiring; per row open, copy, keep forever (`set_expiry` with 0) and delete (`delete_release`, after a confirming second press); below 700px wide each row is a stacked card |
+| `ui://agent-fileserver/upload.html` | `upload_from_computer` | Upload panel: the user drops or picks a file, the panel hashes it with SHA-256, calls `begin_upload` with the tool's options, sends the bytes with `PUT /_upload` and a progress bar, shows the release and tells the agent the URL. With `token` it says it replaces the content and whether access changes |
 
 The resources carry `_meta.ui` with `prefersBorder` and the `clipboardWrite`
 permission. The upload panel also declares `csp.connectDomains` with the origin
@@ -408,7 +408,10 @@ How the panels work:
   only if it is under the base URL; anything else shows as "link withheld".
 - Their buttons call existing tools through the host, so the same key, audit
   log, rate limits and checks apply. A panel adds no capability a tool call does
-  not have. Delete needs two clicks.
+  not have. Delete needs two deliberate presses: the confirm button ignores
+  input for 500 ms and held keys, takes the focus and reverts after 5 seconds.
+- If the host refuses to open a link (an error reply or an `isError` result),
+  the panel says so.
 - They work on a phone: every state fits a 320px frame without sideways
   scrolling, and on touch screens buttons, fields and menus are at least 44px
   with 16px field text (so iOS does not zoom). The upload panel has a Choose
