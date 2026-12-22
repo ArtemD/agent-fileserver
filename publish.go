@@ -498,7 +498,7 @@ func (s *store) stageRelease(ctx context.Context, source string, spa bool) (_ *s
 			return nil, err
 		}
 	}
-	if err = freeze(stage); err != nil {
+	if err = s.freeze(stage); err != nil {
 		return nil, err
 	}
 	return r, nil
@@ -820,8 +820,12 @@ func copySourceContext(ctx context.Context, root *os.Root, src sourceFile, dst s
 	if n != src.info.Size() || end.Size() != src.info.Size() || !end.ModTime().Equal(src.info.ModTime()) {
 		return fmt.Errorf("source %q changed during copying", src.rel)
 	}
-	return out.Sync()
+	return syncFrozen(out)
 }
+
+// syncFrozen makes the bytes and the final read-only mode durable together, so
+// that visitors can still read the file after a power loss.
+func syncFrozen(f *os.File) error { return errors.Join(f.Chmod(0444), f.Sync()) }
 
 func compressible(name string) bool {
 	switch strings.ToLower(filepath.Ext(name)) {
@@ -878,7 +882,7 @@ func (s *store) compressContext(ctx context.Context, src string) error {
 				}
 			}
 			if e == nil {
-				e = tmp.Sync()
+				e = syncFrozen(tmp)
 			}
 			st, statErr := tmp.Stat()
 			e = errors.Join(e, statErr, tmp.Close())
@@ -897,7 +901,9 @@ func (s *store) compressContext(ctx context.Context, src string) error {
 	return nil
 }
 
-func freeze(root string) error {
+// freeze sets the final modes and makes them durable. Copied and compressed
+// files already have theirs.
+func (s *store) freeze(root string) error {
 	return filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -912,7 +918,14 @@ func freeze(root string) error {
 		if path == root {
 			mode = 0755
 		}
-		return os.Chmod(path, mode)
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		if !d.IsDir() && info.Mode().Perm() == mode {
+			return nil
+		}
+		return errors.Join(os.Chmod(path, mode), s.syncDir(path))
 	})
 }
 func removeStage(path string) {
@@ -927,7 +940,8 @@ func removeStage(path string) {
 	_ = os.RemoveAll(path)
 }
 
-// syncDir makes the names in a directory survive a power loss.
+// syncDir makes the names in a directory, or the mode of any file, survive a
+// power loss.
 func syncDir(path string) error {
 	d, err := os.Open(path)
 	if err != nil {

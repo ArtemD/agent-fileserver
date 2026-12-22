@@ -36,7 +36,6 @@ Each release on GitHub also lists every commit and the issues it closed.
   directories, instead of keeping most of it forever. A publish or update is
   safely on disk before it is reported or old content is deleted
   ([#96](https://github.com/ArtemD/agent-fileserver/issues/96)).
-
 - An update with invalid arguments is refused before the user is asked to confirm
   it ([#92](https://github.com/ArtemD/agent-fileserver/issues/92)).
 

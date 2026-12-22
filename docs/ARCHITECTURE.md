@@ -105,12 +105,12 @@ creates (`N` is the number Go appends to a temporary name):
   `api-upload-put-N` and `api-upload-mcp-N`.
 
 None of these is the served copy of a release. A publish reports success only
-after the move into `public/` is synced to disk, and an update deletes the old
-content only after the selection of the new content is synced. Links are never
-followed or removed, other names and wrong types are kept, and `public/`, release
-records, replay records and keys are not touched. A failed removal is logged with
-`"operation":"recover"` and does not stop the service. The daily cleanup of
-`incoming/` uses the same names.
+after the files, their read-only modes and the move into `public/` are synced to
+disk, and an update deletes the old content only after the selection of the new
+content is synced. Links are never followed or removed, other names and wrong
+types are kept, and `public/`, release records, replay records and keys are not
+touched. A failed removal is logged with `"operation":"recover"` and does not
+stop the service. The daily cleanup of `incoming/` uses the same names.
 
 ## Updates and expiry
 
