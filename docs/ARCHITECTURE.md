@@ -75,7 +75,9 @@ Tar/tar.gz and ZIP input is bounded before publication. Both may contain a flat
 site or one wrapper directory (one leading `./` is accepted in tar). Extraction never follows links or applies archive
 ownership/permissions. Traversal, absolute paths, duplicates, conflicting types,
 special files, encrypted/unsupported ZIPs, corrupt data and resource-limit
-violations are rejected. Known harmless Mac packaging metadata is the only
+violations are rejected. The ZIP entry limit is checked before the archive is
+opened, on the same directory record the standard library reads; a file where
+the two could differ is refused. Known harmless Mac packaging metadata is the only
 documented omission; secrets are rejected, not silently removed. Only the
 standard library's tar, gzip and ZIP/deflate readers parse uploads. Other
 containers (xz, zstd, bzip2, 7z, rar, lzip, lz4) are named from their first

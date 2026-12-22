@@ -23,6 +23,13 @@ Each release on GitHub also lists every commit and the issues it closed.
   commands between developers and CI. The README now links to the full upgrade
   procedure instead of a partial command sequence. [#76](https://github.com/ArtemD/agent-fileserver/issues/76)
 
+### Security
+
+- ZIP uploads are refused when the directory the entry limit was checked against
+  is not the one the archive reader would use. Such a file could use far more
+  memory than the limit allows before it was refused
+  (GHSA-7hp5-gf3w-m27w).
+
 ## [0.10.0] - 2026-12-21
 
 ### Added
