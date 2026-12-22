@@ -90,9 +90,13 @@ ticket. In the upload panel, use **Try again**.
 After 24 hours or with another agent key, even in the same account, a retry can
 publish again. In that case, or if the outcome is unclear, check
 `list_releases` and `release_info` first, and use a new `idempotency_key` only
-if the publish is still needed. An updated release existed before, so finding
-it proves nothing: an update that went through set `updated_at` to a time after
-your attempt began. `files` and `bytes` count the unpacked content.
+if the publish is still needed.
+
+An updated release existed before, so finding it proves nothing. Compare its
+`updated_at` (server time) with the value before the update, or with the start
+of your **first** attempt. If it is not later, the update did not go through. If
+it is later, your update or someone else's did: check the content before you
+publish again. `files` and `bytes` count the unpacked content.
 
 A list marked `"incomplete": true` does not prove that a release is absent: if
 `release_info` with its token does not show it, ask the server owner before

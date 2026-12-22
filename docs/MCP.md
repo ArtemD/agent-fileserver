@@ -192,6 +192,9 @@ The server records the attempt only just before it activates the release. A
 publish that is refused, cancelled or fails before that record leaves the key
 free, so retry with it. After the record, a failed or interrupted publish is
 ambiguous: a retry gets 409, so inspect rather than publish another copy.
+The target of an update exists either way. If its `updated_at` is not later than
+the start of the first attempt, the update did not go through. If it is later,
+that update or another one did, so check the content.
 
 ### Update a release in place
 
