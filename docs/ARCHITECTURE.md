@@ -156,8 +156,12 @@ version has a link to show, but nothing reads it back.
 Releases expire (60 days by default, operator setting, 0 = never). Expiry fails
 closed at the authorization check: every release request goes through
 `/_internal/authorize`, which answers 404 from the instant of `expires_at`,
-whether or not the sweeper has run. The sweeper only reclaims space. It runs
-inside the service at start and every 10 minutes, takes the publisher lock and
+whether or not the sweeper has run. An update in place keeps the expiry, so it
+is refused like a missing release unless it gives `expires_in_days`; this is
+checked before any prompt or upload and again under the publisher lock. Only an
+exact retry of a recorded update is let through, to be answered from its record.
+
+The sweeper only reclaims space. It runs inside the service at start and every 10 minutes, takes the publisher lock and
 re-checks the expiry before it deletes, so a `set_expiry` or update that raced
 it wins. Each deletion writes one `expire` audit line (token and status, no
 agent, no content). A manifest it cannot read gets one such line per sweep,

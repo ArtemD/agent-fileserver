@@ -218,7 +218,7 @@ func (a *apiServer) newMCPHandler() (http.Handler, error) {
 			"password":        map[string]any{"type": "string", "minLength": 1, "description": "Optional visitor password, 8..72 UTF-8 bytes; not a management API key. An empty string is refused: omit it instead. On an update it replaces the password; omitted keeps the current access (remove_password makes a release public)."},
 			"idempotency_key": map[string]any{"type": "string", "minLength": 16, "maxLength": 128, "pattern": "^[A-Za-z0-9_-]+$"},
 			"token":           map[string]any{"type": "string", "pattern": "^[A-Za-z0-9_-]{22}$", "description": "Optional (an empty string is refused): update this existing release in place. Its token and root URL /TOKEN/ stay the same, so links keep working; the new content replaces the old atomically."},
-			"expires_in_days": expiryDays(fmt.Sprintf("Optional: delete the release automatically after this many days; 0 = never. Omitted: the server default (default_expiry_days, now %d; 0 = never) for a new release; an update keeps the current expiry.", a.cfg.DefaultExpiryDays))}
+			"expires_in_days": expiryDays(fmt.Sprintf("Optional: delete the release automatically after this many days; 0 = never. Omitted: the server default (default_expiry_days, now %d; 0 = never) for a new release; an update keeps the current expiry, and needs this to revive an expired release.", a.cfg.DefaultExpiryDays))}
 	}
 	lifecycle := " New releases never expire unless expires_in_days is set (1..3650 days)."
 	if a.cfg.DefaultExpiryDays > 0 {
@@ -899,7 +899,7 @@ func (a *apiServer) mcpUploadPanel(raw json.RawMessage, account string) *mcp.Cal
 	if _, msg := a.checkPublishOptions(options); msg != "" {
 		return mcpFailure(msg)
 	}
-	if status, msg := a.checkLifecycle(options.metadata(), account); status != 0 {
+	if status, msg := a.checkLifecycle(options.metadata(), account, false); status != 0 {
 		return mcpFailure(msg)
 	}
 	return mcpResult(map[string]any{"status": "upload panel shown", "max_bytes": a.cfg.MaxUploadBytes,

@@ -207,7 +207,7 @@ What is kept and what is replaced:
 | `created_at` | Kept. `updated_at` is set to the time of the update |
 | `label` | Replaced when given; an empty or omitted label keeps the current one |
 | Access policy | Omitted `password` keeps the current policy, public or protected. A `password` sets a new visitor password. Only `remove_password` makes a protected release public |
-| `expires_at` | Omitted `expires_in_days` keeps the current expiry; a value sets a new one (see [Expiry](#expiry)) |
+| `expires_at` | Omitted `expires_in_days` keeps the current expiry; a value sets a new one. An expired release needs a value (see [Expiry](#expiry)) |
 | `spa` | Applies to the new content; the default is `false`, so repeat `"spa": true` |
 
 A single-file release is served at `/TOKEN/NAME`, so the `url` includes the file
@@ -232,7 +232,9 @@ destructive (`destructiveHint`), so a client may ask before it runs them.
 An unknown or deleted token, or another account's, returns `release not found` (404), and a malformed
 one `invalid release token` (400). Both are checked before any bytes are
 processed, so a wrong token costs nothing. `begin_upload` checks the token when
-it mints the ticket, and the `PUT` checks it again.
+it mints the ticket, and the `PUT` checks it again. A release that has expired
+but is not swept yet is gone for an update too, unless the update gives
+`expires_in_days` (see [Expiry](#expiry)).
 
 ## Expiry
 
@@ -245,6 +247,15 @@ Releases are deleted automatically. `publish_files`, `publish_archive` and
 - `0`: the release never expires.
 - `1` to `3650`: deleted that many days from now.
 - Omitted on an update: the current `expires_at` is kept.
+
+A release is expired from the instant of `expires_at`. Updating it then needs
+`expires_in_days`, which revives it (`0` for never). Without it
+`publish_files`, `publish_archive`, `begin_upload`, `upload_from_computer` and
+the ticket `PUT` answer `release not found`, before any confirmation prompt,
+and change nothing. The rule is checked again under the publish lock, so a
+release that expires while an upload runs stays unchanged. An exact retry of an
+update that already completed still returns its result. `set_expiry` also
+revives a release that has not been swept yet.
 
 Every release view (`list_releases`, `release_info`, publish results) has
 `expires_at`, an RFC 3339 UTC time, or `null` for never. After an in-place update
@@ -614,7 +625,8 @@ Lifecycle errors, none of which changes anything:
   release. Leave it out to publish a new release.
 - `release not found` (404): no active release of your account has this token,
   because it was deleted or expired, or it belongs to another account (the two
-  are answered the same). Publish again without `token`.
+  are answered the same). Publish again without `token`. If `list_releases`
+  still shows your release, it has expired: update it with `expires_in_days`.
 - `expires_in_days must be an integer from 0 to 3650` (400): on a publish,
   `begin_upload` or `set_expiry`. Use `0` for never.
 - `invalid set_expiry arguments`: `set_expiry` takes exactly `token` and

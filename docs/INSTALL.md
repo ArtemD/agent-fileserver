@@ -319,6 +319,10 @@ publishing clients what changes.
   api` has no line with `"operation":"recover"`. The lock leaves nothing on disk,
   and removed leftovers were never part of a release.
 
+- **Updates of expired releases.** They answer `release not found` unless the
+  update gives `expires_in_days` (`0` = never). Clients that update releases past
+  their expiry must pass it.
+
 To roll back, check out the previous tag and rebuild as usual. An older version
 serves stored `.env` names again: first repeat the `find` command and delete,
 replace or password-protect those releases.

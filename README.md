@@ -275,7 +275,8 @@ A new release is **deleted automatically** after the [default lifetime](#safety-
 `expires_at` and a `notice`, and the agent should tell you when the link will
 stop working. To keep a link longer, ask the agent to call `set_expiry` (days, or
 `0` for never) or to publish with `expires_in_days`. Updating a release keeps its
-expiry unless you change it. The operator sets the default with
+expiry unless you change it; an expired one is only updated with a new
+`expires_in_days`. The operator sets the default with
 `FSERVER_DEFAULT_EXPIRY_DAYS` (`0` = new releases never expire). Releases
 published before this feature never expire. Details:
 [MCP reference](docs/MCP.md#expiry).

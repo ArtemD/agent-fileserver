@@ -23,6 +23,9 @@ Each release on GitHub also lists every commit and the issues it closed.
   user to confirm it again. It returns the earlier result or an error, and never
   publishes. The first question now names a new password (not its value), expiry
   or label ([#93](https://github.com/ArtemD/agent-fileserver/issues/93)).
+- `Clients:` updating an expired release needs `expires_in_days`, which revives
+  it. Before, the update reported success but the link stayed dead; see
+  [Upgrades](docs/INSTALL.md#upgrades) ([#95](https://github.com/ArtemD/agent-fileserver/issues/95)).
 - `Operators:` a second service on the same data directory refuses to start. Run
   one service per data directory; see [Upgrades](docs/INSTALL.md#upgrades)
   ([#96](https://github.com/ArtemD/agent-fileserver/issues/96)).

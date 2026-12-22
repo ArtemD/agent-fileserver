@@ -142,7 +142,8 @@ func (a *apiServer) beginUpload(w http.ResponseWriter, r *http.Request, id strin
 		return
 	}
 	meta := req.options().metadata()
-	if status, msg := a.checkLifecycle(meta, identity.Account); status != 0 {
+	replayOnly, _ := r.Context().Value(replayOnlyKey{}).(bool)
+	if status, msg := a.checkLifecycle(meta, identity.Account, replayOnly || a.hasReplay(identity.ID, req.IdempotencyKey)); status != 0 {
 		apiError(w, status, id, msg)
 		return
 	}
@@ -157,7 +158,6 @@ func (a *apiServer) beginUpload(w http.ResponseWriter, r *http.Request, id strin
 		return
 	}
 	confirmation, _ := r.Context().Value(releaseConfirmationKey{}).(*releaseConfirmation)
-	replayOnly, _ := r.Context().Value(replayOnlyKey{}).(bool)
 	sum, _ := hex.DecodeString(req.SHA256) // checked above
 	t := uploadTicket{agentID: identity.ID, agentLabel: identity.Label, account: identity.Account, size: req.Size, filename: filename,
 		key: req.IdempotencyKey, meta: meta, confirmation: confirmation, replayOnly: replayOnly}

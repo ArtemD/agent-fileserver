@@ -711,12 +711,15 @@ func (a *apiServer) expiry(w http.ResponseWriter, r *http.Request, id string, m 
 // checkLifecycle validates the update target and expiry of a publish before
 // any bytes are processed.
 // An update target of another account is "release not found", like an unknown one.
-func (a *apiServer) checkLifecycle(meta uploadMetadata, account string) (int, string) {
+func (a *apiServer) checkLifecycle(meta uploadMetadata, account string, retry bool) (int, string) {
 	if meta.Token != "" {
 		if !validToken(meta.Token) {
 			return 400, "invalid release token"
 		}
-		if m, e := a.s.info(meta.Token); e != nil || m.account() != account {
+		// An expired release is gone unless the update gives a new expiry. A
+		// retry may only be answered from its record, so it passes.
+		if m, e := a.s.info(meta.Token); e != nil || m.account() != account ||
+			!retry && meta.ExpiresInDays == nil && m.expired(time.Now()) {
 			return 404, "release not found"
 		}
 	}
@@ -971,7 +974,8 @@ func (a *apiServer) upload(w http.ResponseWriter, r *http.Request, id string, id
 		apiError(w, 400, id, "invalid viewer password")
 		return
 	}
-	if status, msg := a.checkLifecycle(meta, identity.Account); status != 0 {
+	replayOnly, _ := ctx.Value(replayOnlyKey{}).(bool)
+	if status, msg := a.checkLifecycle(meta, identity.Account, replayOnly || a.hasReplay(identity.ID, key)); status != 0 {
 		apiError(w, status, id, msg)
 		return
 	}
@@ -1014,7 +1018,6 @@ func (a *apiServer) upload(w http.ResponseWriter, r *http.Request, id string, id
 		return
 	}
 	confirmation, _ := ctx.Value(releaseConfirmationKey{}).(*releaseConfirmation)
-	replayOnly, _ := ctx.Value(replayOnlyKey{}).(bool)
 	a.publishSpool(ctx, w, id, identity, key, meta, policy, f, hex.EncodeToString(h.Sum(nil)), limits, confirmation, replayOnly)
 }
 
@@ -1092,7 +1095,7 @@ func (a *apiServer) publishSpool(ctx context.Context, w http.ResponseWriter, id 
 	}
 	// The target of an update must exist before extraction (it may have been
 	// deleted since begin_upload), and the expiry must be valid.
-	if status, msg := a.checkLifecycle(meta, identity.Account); status != 0 {
+	if status, msg := a.checkLifecycle(meta, identity.Account, false); status != 0 {
 		apiError(w, status, id, msg)
 		return
 	}

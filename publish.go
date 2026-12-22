@@ -648,6 +648,10 @@ func (s *store) replaceLocked(ctx context.Context, r *stagedRelease, o releaseOp
 	if o.Label != "" {
 		m.Label = o.Label
 	}
+	// Keeping the expiry of an expired release would publish to a dead link.
+	if o.KeepExpiry && old.expired(time.Now()) {
+		return old, fmt.Errorf("release %s %w", old.Token, errNotActive)
+	}
 	if !o.KeepExpiry {
 		m.ExpiresAt = o.ExpiresAt
 	}

@@ -308,6 +308,11 @@ func (a *apiServer) mcpConfirm(ctx context.Context, t confirmTarget, digest func
 	if t.Key != "" && a.hasReplay(identity.ID, t.Key) {
 		return context.WithValue(ctx, replayOnlyKey{}, true), nil
 	}
+	// Do not ask about an update that would be refused: the release has expired
+	// and no new expiry revives it.
+	if t.Key != "" && t.Options.ExpiresInDays == nil && v.expired(now) {
+		return ctx, mcpFailure("release not found")
+	}
 	if failure != "" && t.Tool != "delete_release" {
 		return ctx, mcpFailure(failure)
 	}

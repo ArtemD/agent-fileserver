@@ -123,8 +123,9 @@ var errorHints = map[string]string{
 		"Check release_info and ask the user to confirm the current release. For a ticket upload, call begin_upload again with the same arguments.",
 	"could not prepare confirmed publish": "The server could not prepare the release. Nothing was published, so retrying with the same " +
 		"idempotency_key and bytes is safe (for a ticket upload, call begin_upload again first). Quote request_id if it keeps failing.",
-	"release not found": "No active release of your account has this token (it may have been deleted or have expired). Call list_releases for current tokens; " +
-		"a deleted release cannot be restored, so publish it again, without token, if you still need it. Nothing was changed.",
+	"release not found": "No active release of your account has this token (it may have been deleted or have expired). Call list_releases for current tokens. " +
+		"An expired release that is still listed can be revived: update it with expires_in_days, or call set_expiry. " +
+		"A deleted release cannot be restored, so publish it again, without token, if you still need it. Nothing was changed.",
 	"invalid release token": "token must be the 22-character token of an existing release, as list_releases shows it. " +
 		"Leave token out to publish a new release. Nothing was published.",
 	"expires_in_days must be an integer from 0 to 3650": "Pass expires_in_days as a whole number of days from now: 1 to 3650 to have the release " +
