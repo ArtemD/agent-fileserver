@@ -103,6 +103,16 @@ manifest: expired releases are deleted, each unreadable one is reported and
 kept, listing and `migrate-policies` still fail, and an unlistable `public/`
 fails the whole sweep.
 
+`recovery_test.go` covers the start of `serve`: every kind of crash leftover is
+removed, including read-only trees; unknown names, wrong types and links are
+kept and links are never followed; a failed removal is logged and the rest
+still removed; and real processes show that a second service on the same data
+is refused, that the admin commands and health check work beside the first, and
+that the lock is free after a kill or a stop. It also checks that a live socket
+of a service without the lock is refused before anything is removed.
+`TestAPICleanupOnlyOwnedStaleFilesAndReplayExpiry` in `api_test.go` covers the
+same names in the age-based cleanup.
+
 `hint_test.go` checks that the upload hints name every argument and that
 `publish_files` reports bad base64, cancellation and a staging failure apart.
 
@@ -237,7 +247,9 @@ list, read, change or delete them. Shared helper: `tests/mcp_fixture.py`.
 - `container_sandbox.py` inspects the running containers: non-root users,
   read-only root filesystems, dropped capabilities, no-new-privileges, the API
   has no network and a read-only key registry, Caddy mounts only public bytes
-  read-only, both are healthy and restart automatically. `FSERVER_TEST_COMPOSE`
+  read-only, both are healthy and restart automatically. It also plants crash
+  leftovers, shows that a second service on the same data is refused and
+  removes nothing, and restarts `api` to see them removed. `FSERVER_TEST_COMPOSE`
   overrides the compose command (for example `docker compose -p NAME`).
 - `http_acceptance.py` checks static MIME, compression, caching (public
   releases are `public, no-cache` with an ETag) and ranges, SPA/404,

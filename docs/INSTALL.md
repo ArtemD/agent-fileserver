@@ -211,6 +211,19 @@ docker compose logs -f caddy              # Caddy's own errors, keys redacted
 sudo tail -F logs/access.json             # every request, keys redacted
 ```
 
+## Restarts after a crash
+
+At start the service removes what an interrupted publish, update, upload or
+delete left in `data/staging/` and `data/incoming/` (see
+[crash recovery](ARCHITECTURE.md#crash-recovery)). Other files there are kept.
+If something cannot be removed, the service still starts and
+`docker compose logs api` shows a line with `"operation":"recover"`; check the
+ownership of those two directories (UID 10001).
+
+Run one service per data directory. A second one exits with `another
+agent-fileserver service is using this data directory`: stop the other stack
+first.
+
 ## Upgrades
 
 Do every upgrade, by hand or by an agent, in this order:
@@ -294,6 +307,14 @@ publishing clients what changes.
   the output private. Treat a real secret in such a file as exposed and replace
   the secret. Then update the release with clean content or delete it. After the
   upgrade, check that one of the listed URLs answers 404.
+
+- **One service per data directory.** The service locks its data directory and
+  removes crash leftovers from `data/staging/` and `data/incoming/` at start.
+  Older versions do not take the lock, so stop any other stack or `serve` process
+  on the same data first; the upgrade command stops the old containers itself. To
+  check: `docker compose ps` shows both services healthy, and `docker compose logs
+  api` has no line with `"operation":"recover"`. The lock leaves nothing on disk,
+  and removed leftovers were never part of a release.
 
 To roll back, check out the previous tag and rebuild as usual. An older version
 serves stored `.env` names again: first repeat the `find` command and delete,

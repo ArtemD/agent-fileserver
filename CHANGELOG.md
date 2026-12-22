@@ -19,8 +19,16 @@ Each release on GitHub also lists every commit and the issues it closed.
 - A tar or tar.gz made by `git archive` can be published. Its comment-only global
   header is ignored; any other global header is still refused
   ([#99](https://github.com/ArtemD/agent-fileserver/issues/99)).
+- `Operators:` a second service on the same data directory refuses to start. Run
+  one service per data directory; see [Upgrades](docs/INSTALL.md#upgrades)
+  ([#96](https://github.com/ArtemD/agent-fileserver/issues/96)).
 
 ### Fixed
+
+- The service removes at start what a crash left in its private working
+  directories, instead of keeping most of it forever. A publish or update is
+  safely on disk before it is reported or old content is deleted
+  ([#96](https://github.com/ArtemD/agent-fileserver/issues/96)).
 
 - An update with invalid arguments is refused before the user is asked to confirm
   it ([#92](https://github.com/ArtemD/agent-fileserver/issues/92)).

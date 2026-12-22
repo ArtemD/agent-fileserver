@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Check the running compose stack's isolation; no secrets printed, no public writes.
+"""Check the running compose stack's isolation and crash recovery; no secrets
+printed, no public writes. It restarts the api service once.
 
 Run from the repository root against your own stack: python3 tests/container_sandbox.py
 Knob: FSERVER_TEST_COMPOSE (shlex-split compose command, default `docker compose`).
@@ -9,6 +10,7 @@ import json
 import os
 import shlex
 import subprocess
+import time
 
 COMPOSE = shlex.split(os.environ.get("FSERVER_TEST_COMPOSE", "docker compose"))
 
@@ -62,3 +64,25 @@ for service in ("api", "caddy"):
     assert state["Health"]["Status"] == "healthy", (service, "is not healthy")
     assert container(service)["HostConfig"]["RestartPolicy"]["Name"] == "unless-stopped", (service, "restart policy")
 print("PASS both services healthy and restart automatically (unless-stopped)")
+
+# A second service on the same data (another container) is refused by the lock
+# and removes nothing; a restart then removes what a crash would have left.
+DATA = "/var/lib/agent-fileserver"
+SOCKET = "/run/agent-fileserver-api/http.sock"
+LEFT = f"{DATA}/staging/release-1 {DATA}/staging/compress-1 {DATA}/incoming/api-upload-1"
+KEPT = f"{DATA}/staging/sandbox-test-kept"
+assert run_in("api", f"mkdir -p {DATA}/staging/release-1/sub && touch {DATA}/staging/release-1/sub/f "
+                     f"{DATA}/staging/compress-1 {DATA}/incoming/api-upload-1 {KEPT} && "
+                     f"chmod 0555 {DATA}/staging/release-1/sub {DATA}/staging/release-1") == 0
+second = subprocess.run([*COMPOSE, "run", "--rm", "--no-deps", "-T", "admin", "serve", "--socket", "/tmp/second.sock"],
+                        capture_output=True, text=True, timeout=120)
+assert second.returncode != 0 and "another agent-fileserver service" in second.stderr, "a second service was not refused"
+assert run_in("api", " && ".join(f"test -e {p}" for p in LEFT.split())) == 0, "the refused service removed files"
+subprocess.run([*COMPOSE, "restart", "api"], check=True, capture_output=True)
+deadline = time.monotonic() + 60
+while run_in("api", f"agent-fileserver healthcheck --socket {SOCKET}") != 0:
+    assert time.monotonic() < deadline, "api did not come back after a restart"
+    time.sleep(1)
+assert run_in("api", " && ".join(f"test ! -e {p}" for p in LEFT.split())) == 0, "leftovers survived a restart"
+assert run_in("api", f"test -f {KEPT} && rm {KEPT}") == 0, "a file the service does not own was removed"
+print("PASS crash recovery: second service refused by the data lock, leftovers removed at restart")

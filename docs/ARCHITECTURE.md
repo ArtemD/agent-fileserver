@@ -89,6 +89,29 @@ archive` writes; it still counts towards the entry limit. Names ending in `.env`
 in any letter case, are refused at publication, and Caddy answers 404 for such
 paths in releases stored earlier.
 
+## Crash recovery
+
+A crash or power loss can leave private work behind. `serve` first takes an
+exclusive `flock` on `data/staging` and holds it until it exits, so a second
+service on the same data refuses to start and removes nothing. The admin
+commands and the health check do not take it. `serve` also refuses a live socket
+before removing anything, which covers a service from before the lock.
+
+Before it accepts requests it removes only its own names with the type it
+creates (`N` is the number Go appends to a temporary name):
+
+- `staging/`: directories `release-N` and `delete-TOKEN-N`, files `compress-N`;
+- `incoming/`: directories `api-extract-N`, files `api-upload-N`,
+  `api-upload-put-N` and `api-upload-mcp-N`.
+
+None of these is the served copy of a release. A publish reports success only
+after the move into `public/` is synced to disk, and an update deletes the old
+content only after the selection of the new content is synced. Links are never
+followed or removed, other names and wrong types are kept, and `public/`, release
+records, replay records and keys are not touched. A failed removal is logged with
+`"operation":"recover"` and does not stop the service. The daily cleanup of
+`incoming/` uses the same names.
+
 ## Updates and expiry
 
 A publish with `token` replaces the content of an existing release. The new

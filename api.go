@@ -167,7 +167,7 @@ func (a *apiServer) cleanupIncoming(now time.Time) error {
 	}
 	for _, e := range es {
 		name := e.Name()
-		if !strings.HasPrefix(name, "api-upload-") && !strings.HasPrefix(name, "api-extract-") {
+		if !incomingLeftover(name, e.Type()) {
 			continue
 		}
 		st, err := e.Info()
@@ -182,7 +182,7 @@ func (a *apiServer) cleanupIncoming(now time.Time) error {
 			if e.IsDir() {
 				removeStage(p)
 			} else if err = os.Remove(p); err != nil && !errors.Is(err, os.ErrNotExist) {
-				return err
+				auditLine("recover", 500, "", "", "could not remove a crash leftover")
 			}
 		}
 	}
