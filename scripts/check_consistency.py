@@ -6,6 +6,7 @@ Stdlib only. Each failed check prints one line; exit status 1 if any failed.
 When you add a new invariant to AGENTS.md, add its check here.
 """
 
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -180,38 +181,29 @@ for mode in ("proxy", "direct"):
     if not options or not re.search(r"^\tlog default \{\n\t\tformat filter \{\n"
                                     r"\t\t\trequest>headers>X-Auth-Token replace REDACTED\n", options[1], re.M):
         fail(f"Caddyfile.{mode} must redact X-Auth-Token in the global log default block")
-# No other route anywhere Caddy reads: the two mode files hold only the shared
-# import (plus direct mode's loopback health site), and the shared routes hold
-# exactly these handlers.
-socket = "unix//run/agent-fileserver-api/http.sock"
-caddyfiles = {"Caddyfile.proxy": "http://:8000 {\nimport routes.caddy\n}",
-              "Caddyfile.direct": "{$FSERVER_DOMAIN} {\nimport routes.caddy\n}\n"
-                                  "http://127.0.0.1:8000 {\nbind 127.0.0.1\n"
-                                  'respond /robots.txt "User-agent: *\\nDisallow: /\\n" 200\n'
-                                  'respond "Not Found" 404\n}',
-              "routes.caddy": None}
-if {p for p in tracked() if p.startswith("deploy/caddy/")} != {"deploy/caddy/" + name for name in caddyfiles}:
+# Any edit to what Caddy reads is deliberate: check that it adds no route, then
+# update the digest. Patterns would miss directives, extra sites and imports.
+caddyfiles = {
+    "deploy/caddy/Caddyfile.direct": "4abebf6791d0b6ead2231f145ea0a0758d232d4e284f653771b2a0a48f5efa62",
+    "deploy/caddy/Caddyfile.proxy": "d657e4395c957de20996247f4cb3adfaccf048259eee79802584eeb2a3fb8bef",
+    "deploy/caddy/routes.caddy": "d9596d580de890a3930b187afbaf778e144190f5be0a794523dd31c39ecb8d52",
+}
+if {p for p in tracked() if p.startswith("deploy/caddy/")} != set(caddyfiles):
     fail("deploy/caddy must hold exactly: " + ", ".join(caddyfiles))
-for name, sites in caddyfiles.items():
-    text = "\n".join(line.strip() for line in read("deploy/caddy/" + name).splitlines()
-                     if line.strip() and not line.strip().startswith("#"))
-    if sites is not None and re.sub(r"\A\{\n.*?\n\}\n(?=http:|\{\$)", "", text, flags=re.S) != sites:
-        fail(f"deploy/caddy/{name} must add no route of its own")
-handlers = re.findall(r"^\s*((?:handle\w*|route|reverse_proxy|forward_auth|file_server|php_fastcgi|redir|import|"
-                      r"invoke|metrics|templates|acme_server)\b.*?)(?:\s*\{)?\s*$", caddy, re.M)
-if handlers != ["route", "handle @management", "reverse_proxy " + socket, "handle @upload",
-                "reverse_proxy " + socket, "handle @release", "route", "forward_auth " + socket,
-                "file_server", "handle_errors"]:
-    fail(f"deploy/caddy/routes.caddy has unexpected routes or handlers: {handlers}")
+for path, digest in caddyfiles.items():
+    actual = hashlib.sha256((ROOT / path).read_bytes()).hexdigest()
+    if actual != digest:
+        fail(f"{path} changed: check that it adds no route, then set its digest in check_consistency.py to {actual}")
+# One Caddy version. Upgrade notes and the changelog may name older ones.
 image = re.search(r"^\s*image: caddy:(\d+\.\d+\.\d+)-alpine$", read("compose.yaml"), re.M)
 if not image:
     fail("compose.yaml must pin the caddy image as caddy:X.Y.Z-alpine")
 for path in tracked():
     if image and path != "CHANGELOG.md" and (ROOT / path).is_file():
-        text = (ROOT / path).read_text(encoding="utf-8", errors="replace")
-        for tag, prose in re.findall(r"\bcaddy:(\d[\w.-]*|latest|alpine)|\bCaddy v?(\d+\.\d+[\w.-]*\w)", text):
-            if (tag.removesuffix("-alpine") or prose) != image[1]:
-                fail(f"{path} names Caddy {tag or prose}, but compose.yaml runs {image[1]}")
+        text = (ROOT / path).read_text(encoding="utf-8", errors="replace").split("\n**Upgrading to", 1)[0]
+        for tag in re.findall(r"\bcaddy:(\d+\.\d+\.\d+|[\d.]*-?alpine|latest)\b", text):
+            if tag != image[1]:
+                fail(f"{path} names caddy:{tag}, but compose.yaml runs {image[1]}")
 # Caddy does not reload a mounted Caddyfile, so upgrades recreate containers.
 force = "up -d --build --wait --force-recreate"
 direct = "docker compose -f compose.yaml -f compose.direct.yaml " + force
@@ -232,7 +224,7 @@ workflow = read(".github/workflows/test.yml")
 makefile = read("Makefile")
 for target, commands in {
     "lint": ("go vet .", "gofmt -l", "go mod verify", "python3 scripts/check_consistency.py",
-             "scripts/test_mcp_docs.py", "scripts/test_pr_flow.py", "scripts/test_prepare_release.py",
+             "scripts/test_check_consistency.py", "scripts/test_mcp_docs.py", "scripts/test_pr_flow.py", "scripts/test_prepare_release.py",
              "py_compile", "scripts/exe-dev-up.sh .githooks/commit-msg .githooks/pre-push", "sh -n"),
     "test": ("go test -race .", "FSERVER_TEST_CADDY_BIN"),
     "ui-test": ("tests/ui_*.test.mjs", 'node "$$test"'),
@@ -312,7 +304,12 @@ if "workflow_call:" not in workflow:
 
 # 5. Container hardening and pinned images (from compose's own rendered config).
 env = dict(os.environ, FSERVER_DOMAIN="files.example.com")
-# Explicit -f files: a local COMPOSE_FILE or override file cannot change what is checked.
+# Explicit -f files: a local COMPOSE_FILE or override file cannot change what is
+# checked. Compose loads some other names by itself, so none may be tracked.
+extra = [p for p in tracked() if re.fullmatch(r"(docker-)?compose[^/]*\.ya?ml", p)
+         and p not in ("compose.yaml", "compose.direct.yaml")]
+if extra:
+    fail("only compose.yaml and compose.direct.yaml may be tracked, not " + ", ".join(extra))
 for mode, files in (("proxy", ["compose.yaml"]), ("direct", ["compose.yaml", "compose.direct.yaml"])):
     rendered = subprocess.run(["docker", "compose", *(a for f in files for a in ("-f", f)),
                                "--profile", "admin", "config", "--format", "json"],

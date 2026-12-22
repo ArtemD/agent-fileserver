@@ -35,6 +35,7 @@ lint:
 	go mod verify
 	python3 scripts/check_release.py --self-test
 	python3 scripts/check_consistency.py
+	python3 -B scripts/test_check_consistency.py
 	python3 -B scripts/test_mcp_docs.py
 	python3 -B scripts/test_pr_flow.py
 	python3 -B scripts/test_prepare_release.py

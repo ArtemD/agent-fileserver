@@ -55,9 +55,12 @@ interfaces still mentioned, unpinned actions or images) or when the compose
 hardening weakens (API network, read-only keys, non-root users, read-only root
 filesystems, capabilities, restart policy), in proxy and direct mode, each
 rendered with explicit `-f` files so a local `COMPOSE_FILE` changes nothing. It
-fails if a file names another Caddy version than `compose.yaml` (the changelog
-excepted), if any Caddyfile in `deploy/caddy/` adds a route or handler, or if the
-workflows' concurrency grouping changes. It also fails if a secret, binary,
+fails if a file names another Caddy image than `compose.yaml` (the changelog and
+upgrade notes excepted), if another Compose file is tracked, or if the workflows' concurrency
+grouping changes. Every edit in `deploy/caddy/` needs a new digest in the script:
+check first that it adds no route. A Caddy update must change every file that
+names the image tag. `python3 -B scripts/test_check_consistency.py` puts such
+faults into temporary copies and requires each to be refused. It also fails if a secret, binary,
 large file or git-ignored file is tracked, a workflow lacks a README badge, a
 script, hook or workflow is not described in AGENTS.md, or a Markdown link points
 to a missing file.

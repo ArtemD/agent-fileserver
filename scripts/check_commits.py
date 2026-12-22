@@ -15,8 +15,9 @@ REVS are `git log` revisions, e.g. `origin/main..HEAD`. A commit passes when:
   its private advisory instead (`Refs GHSA-xxxx-xxxx-xxxx`);
 - author and committer emails are GitHub noreply addresses (public repository);
 - docs stay in sync: a commit that changes code (including ui/ and skills/),
-  deployment, scripts or CI also changes README.md, AGENTS.md, SECURITY.md or docs/, or says why not on its own
-  line: `Docs: unchanged, <reason>`.
+  deployment, scripts or CI also changes README.md, AGENTS.md, SECURITY.md or
+  docs/, or says why not on its own line:
+  `Docs: unchanged, <reason>`.
 Merge commits and GitHub bot commits (Dependabot) are exempt.
 
 --verify-issues also asks GitHub (via `gh api`, REST only) that each referenced

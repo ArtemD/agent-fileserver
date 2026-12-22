@@ -16,7 +16,7 @@ CONTEXT = "agent-review"
 ACTIONS = 15368
 JOBS = set.union(*ci.REQUIRED.values())
 SENSITIVE = (".github/", ".githooks/", "scripts/", "deploy/", "ui/", "skills/", "compose.",
-             "Dockerfile", "Makefile", "AGENTS.md", "CLAUDE.md", "SECURITY.md", "go.mod", "go.sum",
+             "docker-compose", "Dockerfile", "Makefile", "AGENTS.md", "CLAUDE.md", "SECURITY.md", "go.mod", "go.sum",
              ".env.example")
 
 

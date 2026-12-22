@@ -53,6 +53,7 @@ an already running disposable test stack. Never set that flag on an install host
 | `scripts/exe-dev-up.sh` | One-shot setup on an exe.dev VM |
 | `Makefile` | Shared local and CI checks; live integration requires a disposable test host |
 | `scripts/mcp_docs.py` | Generate or check marked MCP tables and compare deployment defaults |
+| `scripts/test_check_consistency.py` | Puts faults into temporary copies and requires the guard to refuse them |
 | `scripts/test_mcp_docs.py` | Regression tests on temporary copies of the reference docs |
 | `scripts/check_consistency.py` | CI guard for drift, hardening, forbidden files and doc links |
 | `scripts/pr_flow.py` | Local maintainer: open a PR, verify main rules, record independent review and merge the reviewed SHA |

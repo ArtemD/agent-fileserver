@@ -12,8 +12,7 @@ permissions:
 
 concurrency:
   # Pull requests share one group per ref. Other runs group by ref, event and
-  # commit, so none replaces another commit's pending run; github.workflow keeps
-  # a release's call of these checks apart from a direct run.
+  # commit, so none replaces another commit's pending run. Same form as test.yml.
   group: security-${{ github.workflow }}-${{ github.ref }}${{ github.event_name != 'pull_request' && format('-{0}-{1}', github.event_name, github.sha) || '' }}
   # Only superseded pull-request runs; every commit on main and every tag finishes.
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
