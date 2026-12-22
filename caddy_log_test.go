@@ -42,10 +42,69 @@ func freeAddr(t *testing.T) string {
 	return ln.Addr().String()
 }
 
+// waitFor polls; failures never print logs, which may hold a key.
+func waitFor(t *testing.T, what string, ok func() bool) {
+	t.Helper()
+	for i := 0; i < 500; i++ {
+		if ok() {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatal("timed out waiting for " + what)
+}
+
+// startCaddy runs the repository's Caddyfile for mode, with only addresses and
+// paths replaced, in front of upstream. It trusts 127.0.0.1 as the frontend in
+// proxy mode, and returns the listen address, the access log path and stderr.
+func startCaddy(t *testing.T, binary, mode, upstream string) (addr, access string, stderr *lockedBuffer) {
+	t.Helper()
+	dir := t.TempDir()
+	addr = freeAddr(t)
+	access = filepath.Join(dir, "access.json")
+	replace := strings.NewReplacer(
+		"unix//run/agent-fileserver-api/http.sock", strings.TrimPrefix(upstream, "http://"),
+		"/var/log/agent-fileserver/access.json", access,
+		"/data/caddy", filepath.Join(dir, "state"),
+		"/srv/public", dir,
+		"http://:8000", "http://"+addr,
+		"http://127.0.0.1:8000", "http://"+freeAddr(t),
+	)
+	for _, name := range []string{"Caddyfile." + mode, "routes.caddy"} {
+		raw, err := os.ReadFile(filepath.Join("deploy", "caddy", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = os.WriteFile(filepath.Join(dir, name), []byte(replace.Replace(string(raw))), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stderr = &lockedBuffer{}
+	cmd := exec.Command(binary, "run", "--config", filepath.Join(dir, "Caddyfile."+mode), "--adapter", "caddyfile")
+	// An http:// domain keeps direct mode off ACME and ports 80/443.
+	cmd.Env = append(os.Environ(), "FSERVER_DOMAIN=http://"+addr, "FSERVER_TRUSTED_PROXIES=127.0.0.1/32",
+		"HOME="+dir, "XDG_DATA_HOME="+dir, "XDG_CONFIG_HOME="+dir)
+	cmd.Stdout, cmd.Stderr = stderr, stderr
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+	})
+	waitFor(t, "Caddy to start", func() bool {
+		conn, err := net.Dial("tcp", addr)
+		if err == nil {
+			_ = conn.Close()
+		}
+		return err == nil
+	})
+	return addr, access, stderr
+}
+
 // Caddy reports a cut proxied response in its runtime log, with the request
 // headers. Neither that log nor the access log may keep the X-Auth-Token key.
-// Runs the repository's Caddyfiles with only addresses and paths replaced; the
-// global log options are the deployed ones.
+// The global log options are the deployed ones.
 func TestCaddyLogsRedactKeyOnCutResponse(t *testing.T) {
 	binary := os.Getenv("FSERVER_TEST_CADDY_BIN")
 	if binary == "" {
@@ -78,60 +137,9 @@ func TestCaddyLogsRedactKeyOnCutResponse(t *testing.T) {
 	for _, mode := range []string{"proxy", "direct"} {
 		for _, cut := range []string{"upstream", "client"} {
 			t.Run(mode+"/"+cut, func(t *testing.T) {
-				dir := t.TempDir()
-				addr := freeAddr(t)
-				access := filepath.Join(dir, "access.json")
-				replace := strings.NewReplacer(
-					"unix//run/agent-fileserver-api/http.sock", strings.TrimPrefix(upstream.URL, "http://"),
-					"/var/log/agent-fileserver/access.json", access,
-					"/data/caddy", filepath.Join(dir, "state"),
-					"/srv/public", dir,
-					"http://:8000", "http://"+addr,
-					"http://127.0.0.1:8000", "http://"+freeAddr(t),
-				)
-				for _, name := range []string{"Caddyfile." + mode, "routes.caddy"} {
-					raw, err := os.ReadFile(filepath.Join("deploy", "caddy", name))
-					if err != nil {
-						t.Fatal(err)
-					}
-					if err = os.WriteFile(filepath.Join(dir, name), []byte(replace.Replace(string(raw))), 0600); err != nil {
-						t.Fatal(err)
-					}
-				}
-				var stderr lockedBuffer
-				cmd := exec.Command(binary, "run", "--config", filepath.Join(dir, "Caddyfile."+mode), "--adapter", "caddyfile")
-				// An http:// domain keeps direct mode off ACME and ports 80/443.
-				cmd.Env = append(os.Environ(), "FSERVER_DOMAIN=http://"+addr, "FSERVER_TRUSTED_PROXIES=127.0.0.1/32",
-					"HOME="+dir, "XDG_DATA_HOME="+dir, "XDG_CONFIG_HOME="+dir)
-				cmd.Stdout, cmd.Stderr = &stderr, &stderr
-				if err := cmd.Start(); err != nil {
-					t.Fatal(err)
-				}
-				defer func() {
-					_ = cmd.Process.Kill()
-					_ = cmd.Wait()
-				}()
-				// waitFor polls; failures never print logs, which may hold the key.
-				waitFor := func(what string, ok func() bool) {
-					t.Helper()
-					for i := 0; i < 500; i++ {
-						if ok() {
-							return
-						}
-						time.Sleep(20 * time.Millisecond)
-					}
-					t.Fatal("timed out waiting for " + what)
-				}
+				addr, access, stderr := startCaddy(t, binary, mode, upstream.URL)
 				client := &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{DisableKeepAlives: true}}
-				waitFor("Caddy to start", func() bool {
-					conn, err := net.Dial("tcp", addr)
-					if err == nil {
-						_ = conn.Close()
-					}
-					return err == nil
-				})
-
-				key := "SYNTHETIC_KEY_" + mode + "_" + cut + "_" + filepath.Base(filepath.Dir(dir))
+				key := "SYNTHETIC_KEY_" + mode + "_" + cut + "_" + filepath.Base(filepath.Dir(filepath.Dir(access)))
 				req, err := http.NewRequest("POST", "http://"+addr+"/mcp", strings.NewReader("{}"))
 				if err != nil {
 					t.Fatal(err)
@@ -155,10 +163,10 @@ func TestCaddyLogsRedactKeyOnCutResponse(t *testing.T) {
 				_ = res.Body.Close() // for "client", this drops the connection mid-response
 
 				var accessLog []byte
-				waitFor("the incomplete response diagnostic", func() bool {
+				waitFor(t, "the incomplete response diagnostic", func() bool {
 					return strings.Contains(stderr.String(), "aborting with incomplete response")
 				})
-				waitFor("the access log entry", func() bool {
+				waitFor(t, "the access log entry", func() bool {
 					accessLog, _ = os.ReadFile(access)
 					return bytes.Contains(accessLog, []byte(`"/mcp"`))
 				})

@@ -22,6 +22,7 @@ FAULTS = {
     "direct mode hardening": ("compose.direct.yaml", "  caddy:\n", "  caddy:\n    privileged: true\n",
                               "direct mode: compose service caddy"),
     "Caddy version": (".github/ISSUE_TEMPLATE/bug.yml", "caddy:2.", "caddy:1.", "compose.yaml runs"),
+    "floating Caddy tag": (".github/workflows/test.yml", None, "\n# image: caddy:2\n", "not caddy:2"),
     "test grouping": (".github/workflows/test.yml", "github.sha", "github.ref", "concurrency block"),
     "security grouping": (".github/workflows/security.yml", "github.sha", "github.ref", "concurrency block"),
     "yaml workflow": (".github/workflows/extra.yaml", None, "permissions: write-all\n", "review status"),

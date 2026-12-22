@@ -56,7 +56,8 @@ hardening weakens (API network, read-only keys, non-root users, read-only root
 filesystems, capabilities, restart policy), in proxy and direct mode, each
 rendered with explicit `-f` files so a local `COMPOSE_FILE` changes nothing. It
 fails if a file names another Caddy image than `compose.yaml` (the changelog and
-upgrade notes excepted), if another Compose file is tracked, or if the workflows' concurrency
+upgrade notes excepted), if a workflow's `caddy:` tag is not exactly that
+`X.Y.Z-alpine`, if another Compose file is tracked, or if the workflows' concurrency
 grouping changes. Every edit in `deploy/caddy/` needs a new digest in the script:
 check first that it adds no route. A Caddy update must change every file that
 names the image tag. `python3 -B scripts/test_check_consistency.py` puts such
@@ -104,6 +105,15 @@ fails the whole sweep.
 
 `hint_test.go` checks that the upload hints name every argument and that
 `publish_files` reports bad base64, cancellation and a staging failure apart.
+
+`safeguards_test.go` covers limits that only show under stress: refusal for low
+disk space when a ticket is minted, at its `PUT` and again by the publisher once
+the upload is staged; at most four viewer
+password checks at once, with a fifth new login refused and a cached one served;
+a stalled request body and an unread response cut off on a real connection, with
+the management server's own timeouts scaled down (the 60-minute upload receive
+window is scaled in the test's response writer); and the audit line of an
+automatic expiry deletion, successful or failed.
 
 `confirm_test.go` covers human confirmation over 2026-07-28 elicitation:
 `delete_release`, `remove_password`, `publish_files` with `token` and
@@ -175,6 +185,12 @@ Caddyfiles, addresses and paths replaced. It cuts an `/mcp` response from the
 upstream and from the client, waits for Caddy's `aborting with incomplete
 response` diagnostic, and checks that a synthetic `X-Auth-Token` key is in
 neither Caddy's runtime log nor the access log.
+
+`client_ip_test.go` runs the same two Caddyfiles and sends its own
+`X-Fserver-Client-IP`, repeated and in several letter cases, to `/mcp`,
+`PUT /_upload` and a release URL. The service must receive only the address
+Caddy determined: from `X-Forwarded-For` in proxy mode, the peer in direct
+mode.
 
 Run that command on Linux; the image contains a Linux executable. Without the
 variable only these external-binary tests skip. `download_snapshot_test.go`
