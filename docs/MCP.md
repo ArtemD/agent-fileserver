@@ -185,15 +185,16 @@ On a lost response, retry within **24 hours** of the first attempt using the
 as sending `keep`). Changed payloads conflict. After 24 hours or with another
 agent key, even in the same account, a retry can create a duplicate. Inspect
 `list_releases` and, if needed, `release_info` first. A list with `truncated`
-leaves out older releases: look them up with `release_info` and their token. If
+leaves out older releases: look them up with `release_info` and their token, and
+if you do not know the token, ask the server owner before publishing again. If
 the list is [`incomplete`](#list_releases-result), a release that neither shows
 may still exist: ask the server owner before publishing again.
 The server records the attempt only just before it activates the release. A
 publish that is refused, cancelled or fails before that record leaves the key
 free, so retry with it. After the record, a failed or interrupted publish is
 ambiguous: a retry gets 409, so inspect rather than publish another copy.
-An upload that arrived in full is published within 15 minutes, even if the
-client disconnects. Until then the first attempt can still succeed, so wait
+An upload that arrived in full can go on publishing for up to 15 minutes, even if
+the client disconnects. Until then the first attempt can still succeed, so wait
 before deciding that it failed.
 The target of an update exists either way. Compare its `updated_at` with the
 value it had before the update, not with the client's clock. If it is missing or
@@ -577,7 +578,8 @@ bytes, exactly `size` long, with the declared SHA-256. One upload
 is received at a time, and publishing then waits for any MCP publish in progress.
 The body may take up to 60 minutes to send, and publishing up to 15 minutes more.
 If the connection drops after the body was fully received, publishing
-may still complete. Check `list_releases` before retrying under the conditions above.
+may still complete. Retry with the same key first, under the conditions above; if
+an upload is in progress, wait.
 The upload panel distinguishes cancellation before sending from an unknown
 publication outcome after sending. **Try again** keeps the same file, key and
 settings, even if the host later sends different tool inputs.
@@ -883,7 +885,8 @@ Lifecycle errors. They change nothing unless the entry says otherwise:
   because it was deleted or expired, or it belongs to another account (the two
   are answered the same). First call `release_info` with the token. If it still
   shows your release, the release has expired: call `set_expiry`, or update it
-  with `expires_in_days`. Otherwise publish again without `token`, but if
+  with `expires_in_days`. If it answers `release not found` too, publish again
+  without `token`. After any other error, follow its hint instead. If
   `list_releases` is [`incomplete`](#list_releases-result), ask the server owner
   first.
 - `expires_in_days must be an integer from 0 to 3650` (400): on a publish,

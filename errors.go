@@ -72,10 +72,9 @@ const (
 		"stop and tell the server owner, quoting request_id."
 	hintNothingPublished = " Nothing was published, so retrying with the same idempotency_key and bytes is safe."
 	hintNewTicket        = " Each ticket works once: call begin_upload again for a new ticket before retrying."
-	hintIncomplete       = " A list marked \"truncated\": true leaves out older releases: look them up with release_info and their token. " +
-		"If it is marked \"incomplete\": true, a release that neither shows may still exist: ask the server owner before publishing again."
-	hintCheckReleases = "The first attempt may still be running (up to 15 minutes): if so, wait before you decide. " +
-		"Call list_releases to see whether the release exists. If it does, use it; " +
+	hintIncomplete       = " A list marked \"truncated\": true leaves out older releases: look them up with release_info and their token, " +
+		"and if you do not know the token, ask the server owner before publishing again. If the list is marked \"incomplete\": true, a release that neither shows may still exist: ask the server owner before publishing again."
+	hintCheckReleases = "Call list_releases to see whether the release exists. If it does, use it; " +
 		"if not, publish again with a NEW idempotency_key. " +
 		"The target of an update exists either way: compare its updated_at with the value it had before the update, not with your own clock. " +
 		"If it is missing or unchanged, the content has not been replaced, but a new password may already be active. If it changed, or you do not " +
@@ -255,7 +254,7 @@ var errorHints = map[string]string{
 		"failed attempts count too. Wait for the window to pass, and fix the cause of earlier failures before retrying.",
 	"publisher busy; retry with the same key and bytes":                    "Another publish is running. Wait a few seconds and retry within 24 hours using the same agent key, idempotency_key, bytes and options.",
 	"publisher busy; retry with a new ticket and the same idempotency_key": "Another publish is running." + hintNewTicket + " Use the same idempotency_key and the same file.",
-	"another upload is in progress; call begin_upload again later":         "Only one upload runs at a time. Wait until it finishes." + hintNewTicket,
+	"another upload is in progress; call begin_upload again later":         "Only one upload runs at a time. Wait until it finishes: publishing can take up to 15 minutes after the last byte, even if the client is gone." + hintNewTicket,
 	"too many pending uploads; use or let them expire (30 minutes)": "The server holds at most upload.max_pending_tickets unused tickets (server_info). " +
 		"Use the tickets you already have, or wait up to 30 minutes for them to expire.",
 	"could not create upload ticket":            hintServer,

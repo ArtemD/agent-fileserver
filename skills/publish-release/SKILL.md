@@ -98,9 +98,9 @@ finished, the retry publishes nothing and returns the release as it is now. For
 a ticket upload, call `begin_upload` again with those same inputs for a fresh
 ticket. In the upload panel, use **Try again**.
 
-Always try that first. The server may still be working on the first attempt: an
-upload that arrived in full is published within 15 minutes, even if the client
-is gone. If the answer is that it is busy or an upload is in progress, wait and
+Within those 24 hours, always try that first. The server may still be working on
+the first attempt: an upload that arrived in full can go on publishing for up to
+15 minutes, even if the client is gone. If the answer is that it is busy or an upload is in progress, wait and
 retry with the same key.
 
 After 24 hours or with another agent key, even in the same account, a retry can
@@ -121,7 +121,8 @@ your own clock.
   unpacked content.
 
 A list marked `"truncated": true` leaves out older releases: look them up with
-`release_info` and their token. If it is marked `"incomplete": true`, a release
+`release_info` and their token. If you do not know the token, ask the user or the
+server owner before publishing again. If the list is marked `"incomplete": true`, a release
 that neither shows may still exist: ask the server owner before publishing
 again. For other errors, follow the `hint` if there is one.
 
