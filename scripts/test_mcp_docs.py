@@ -98,12 +98,23 @@ class DocumentationTests(unittest.TestCase):
         self.data = copy.deepcopy(self.contract)
         path = self.root / docs.SKILL
         original = path.read_text()
-        path.write_text(original + "\nUse `expire_in_days`.\n")
-        refused("`expire_in_days` is no tool")
+        for wrong in ("`expire_in_days`", "`passwrod`", '`"passwrod" : 1`'):
+            path.write_text(original + f"\nUse {wrong}.\n")
+            refused("is no tool or argument")
         path.write_text(original + "\nUse `reset_password`.\n")
         refused("remove reset_password .*the skill names it")
-        path.write_text("```sh\nan odd ` in a block\n```\n" + original)
-        docs.check_skill(self.root, self.data)
+        for fence in ("```", "  ```", "~~~"):
+            path.write_text(f"{fence}sh\nan odd ` in a block\n{fence}\n" + original)
+            docs.check_skill(self.root, self.data)
+        path.write_text(original)
+        self.data["quoted"].remove("updated_at")
+        refused("remove updated_at from SKILL_TERMS: the Go code no longer has it")
+        self.data = copy.deepcopy(self.contract)
+        self.data["download"] *= 2
+        refused("up to 2 MiB")
+        self.data = copy.deepcopy(self.contract)
+        with mock.patch.dict(docs.SKILL_OMITS, {"list_visits.limit": " "}):
+            refused("give a reason for list_visits.limit")
 
     def test_command_checks_the_skill(self):
         path = self.root / docs.SKILL

@@ -128,8 +128,9 @@ A change is not finished until **all** of these are updated in the same commit:
    `check_commits.py` requires one of the two for root `.go` files except tests,
    `ui/`, `deploy/caddy/` and `compose*.yaml`. Every tool, and every argument of
    a tool the skill covers, is named in the skill or listed for that tool, with a
-   reason, in `SKILL_OMITS` in `scripts/mcp_docs.py`; `make docs-check` refuses the rest. The
-   checks compare names only, so whether the text is right needs a reader.
+   reason, in `SKILL_OMITS` in `scripts/mcp_docs.py`; other names the skill uses
+   are in `SKILL_TERMS`. `make docs-check` refuses the rest. The checks compare
+   names only, so whether the text is right needs a reader.
    **Upgrades stay current.** A change an operator or client must act on, or one
    that changes data, keys or what existing credentials can do, gets an
    `**Upgrading to the release with … (X.Y.Z):**` note in docs/INSTALL.md
