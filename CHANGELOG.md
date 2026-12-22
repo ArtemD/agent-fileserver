@@ -10,6 +10,8 @@ Each release on GitHub also lists every commit and the issues it closed.
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-22
+
 ### Changed
 
 - `Clients:` an empty `password`, `token` or `filename` is refused instead of
@@ -26,6 +28,10 @@ Each release on GitHub also lists every commit and the issues it closed.
 - `Clients:` updating an expired release needs `expires_in_days`, which revives
   it. Before, the update reported success but the link stayed dead; see
   [Upgrades](docs/INSTALL.md#upgrades) ([#95](https://github.com/ArtemD/agent-fileserver/issues/95)).
+- `list_releases` still works when a release's record is damaged. Before, it failed
+  for every account. `Clients:` an `"incomplete": true` list may lack a release
+  that exists, and `"access": "unknown"` does not mean public; see
+  [Upgrades](docs/INSTALL.md#upgrades) ([#97](https://github.com/ArtemD/agent-fileserver/issues/97)).
 - `Operators:` a second service on the same data directory refuses to start. Run
   one service per data directory; see [Upgrades](docs/INSTALL.md#upgrades)
   ([#96](https://github.com/ArtemD/agent-fileserver/issues/96)).
@@ -36,9 +42,13 @@ Each release on GitHub also lists every commit and the issues it closed.
   directories, instead of keeping most of it forever. A publish or update is
   safely on disk before it is reported or old content is deleted
   ([#96](https://github.com/ArtemD/agent-fileserver/issues/96)).
-
 - An update with invalid arguments is refused before the user is asked to confirm
   it ([#92](https://github.com/ArtemD/agent-fileserver/issues/92)).
+- An error while writing the gzip copy of a file stops the publish instead of
+  being ignored, which could leave visitors a broken file
+  ([#102](https://github.com/ArtemD/agent-fileserver/issues/102)).
+- A named pipe in place of a release's record no longer blocks the service
+  ([#97](https://github.com/ArtemD/agent-fileserver/issues/97)).
 
 ### Security
 
@@ -420,7 +430,8 @@ Each release on GitHub also lists every commit and the issues it closed.
   passwords, per-agent keys administered from the host, and hardened
   containers.
 
-[Unreleased]: https://github.com/ArtemD/agent-fileserver/compare/v0.10.2...HEAD
+[Unreleased]: https://github.com/ArtemD/agent-fileserver/compare/v0.11.0...HEAD
+[0.11.0]: https://github.com/ArtemD/agent-fileserver/compare/v0.10.2...v0.11.0
 [0.10.2]: https://github.com/ArtemD/agent-fileserver/compare/v0.10.1...v0.10.2
 [0.10.1]: https://github.com/ArtemD/agent-fileserver/compare/v0.10.0...v0.10.1
 [0.10.0]: https://github.com/ArtemD/agent-fileserver/compare/v0.9.0...v0.10.0

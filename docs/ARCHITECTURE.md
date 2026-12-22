@@ -105,12 +105,12 @@ creates (`N` is the number Go appends to a temporary name):
   `api-upload-put-N` and `api-upload-mcp-N`.
 
 None of these is the served copy of a release. A publish reports success only
-after the move into `public/` is synced to disk, and an update deletes the old
-content only after the selection of the new content is synced. Links are never
-followed or removed, other names and wrong types are kept, and `public/`, release
-records, replay records and keys are not touched. A failed removal is logged with
-`"operation":"recover"` and does not stop the service. The daily cleanup of
-`incoming/` uses the same names.
+after the files, their read-only modes and the move into `public/` are synced to
+disk, and an update deletes the old content only after the selection of the new
+content is synced. Links are never followed or removed, other names and wrong
+types are kept, and `public/`, release records, replay records and keys are not
+touched. A failed removal is logged with `"operation":"recover"` and does not
+stop the service. The daily cleanup of `incoming/` uses the same names.
 
 ## Updates and expiry
 
@@ -166,7 +166,17 @@ re-checks the expiry before it deletes, so a `set_expiry` or update that raced
 it wins. Each deletion writes one `expire` audit line (token and status, no
 agent, no content). A manifest it cannot read gets one such line per sweep,
 with the token and a fixed `unreadable manifest` text; the release is left in
-place and the sweep goes on. Listing and `migrate-policies` stay strict.
+place and the sweep goes on. `migrate-policies` stays strict.
+
+`list_releases` also goes past such a manifest, so one damaged record does not
+hide every account's releases, and adds `"incomplete": true`. The marker is
+installation-wide because the owner of an unreadable manifest is unknown; it
+reveals no token, account, path, count or reason. A readable release with an
+unreadable access policy is listed as `"access": "unknown"`, never as public,
+and visitors stay refused. These fields are part of the listing response only,
+never of an idempotency record. A listing logs each damaged record it meets
+once per service run (`operation` `list`, status 500, the token and a fixed
+text), so a client that lists often cannot flood the log.
 Manifests without `expires_at` never expire, so an upgrade
 deletes nothing. Automatic deletion is as permanent as `delete_release`.
 

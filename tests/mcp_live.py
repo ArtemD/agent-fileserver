@@ -446,6 +446,10 @@ class MCPLive(unittest.TestCase):
               and isinstance(items.get("releases"), list)
               and any(item.get("token") == view["token"] for item in items["releases"]),
               "MCP list/info mismatch")
+        # Nothing is damaged here, so no marker and no unknown access.
+        check("incomplete" not in items and all("access" not in item and isinstance(item.get("protected"), bool)
+                                                for item in items["releases"]),
+              "healthy list marked incomplete or access unknown")
         # URLs are built from the current base URL at response time (issue
         # #26): every release, however old, reports the origin a fresh publish
         # reports, at /TOKEN/ or /TOKEN/NAME.

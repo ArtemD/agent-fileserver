@@ -72,8 +72,10 @@ const (
 		"stop and tell the server owner, quoting request_id."
 	hintNothingPublished = " Nothing was published, so retrying with the same idempotency_key and bytes is safe."
 	hintNewTicket        = " Each ticket works once: call begin_upload again for a new ticket before retrying."
-	hintCheckReleases    = "Call list_releases to see whether the release exists. If it does, use it; " +
-		"if not, publish again with a NEW idempotency_key."
+	hintIncomplete       = " A list marked \"incomplete\": true does not prove a release is absent: " +
+		"if release_info with its token does not show it, ask the server owner before publishing again."
+	hintCheckReleases = "Call list_releases to see whether the release exists. If it does, use it; " +
+		"if not, publish again with a NEW idempotency_key." + hintIncomplete
 	hintPassword = "Choose a password of 8 to 72 UTF-8 bytes with no control characters (no tabs or newlines), " +
 		"or leave password out: a new release is then public and an update keeps its current access. " +
 		"reset_password generates one for an existing release."
@@ -90,7 +92,7 @@ const (
 		"Your request is fine. Delete releases you no longer need with delete_release, or ask the server owner to free space, then retry."
 	hintTimeout = "The request ran longer than request_timeout_seconds (server_info) or the client disconnected. " +
 		"Call list_releases to check; if nothing was published, retry with the same idempotency_key and bytes, " +
-		"or use begin_upload for large content."
+		"or use begin_upload for large content." + hintIncomplete
 	hintPacking = "Text-heavy sites: tar.gz ('tar -czf site.tar.gz -C dist .') or ZIP ('cd dist && zip -r ../site.zip .'). " +
 		"Already-compressed files such as video, images, audio or PDF: plain tar ('tar -cf media.tar -C dir .') or a stored ZIP " +
 		"('zip -0 -r ../media.zip .'); compressing them again only costs time."
@@ -125,7 +127,7 @@ var errorHints = map[string]string{
 		"idempotency_key and bytes is safe (for a ticket upload, call begin_upload again first). Quote request_id if it keeps failing.",
 	"release not found": "No active release of your account has this token (it may have been deleted or have expired). Call list_releases for current tokens. " +
 		"An expired release that is still listed can be revived: update it with expires_in_days, or call set_expiry. " +
-		"A deleted release cannot be restored, so publish it again, without token, if you still need it. Nothing was changed.",
+		"A deleted release cannot be restored, so publish it again, without token, if you still need it. Nothing was changed." + hintIncomplete,
 	"invalid release token": "token must be the 22-character token of an existing release, as list_releases shows it. " +
 		"Leave token out to publish a new release. Nothing was published.",
 	"expires_in_days must be an integer from 0 to 3650": "Pass expires_in_days as a whole number of days from now: 1 to 3650 to have the release " +
@@ -142,7 +144,7 @@ var errorHints = map[string]string{
 		"Authorization. Only the server owner can create keys (docker compose run --rm -T admin token create); never put a key in chat or tool arguments.",
 	"the agent key was revoked or expired before publishing; this call published nothing": "The key behind this publish stopped being usable " +
 		"while the server was working (revoked, expired, or the key registry cannot be read). Do not retry with it: ask the server owner " +
-		"for a working key, then check list_releases before publishing again.",
+		"for a working key, then check list_releases before publishing again." + hintIncomplete,
 	"a valid, unused upload ticket from begin_upload is required": "The upload ticket is missing, expired (tickets last 30 minutes), already used, " +
 		"or its agent key was revoked. Call begin_upload again and run the curl command it returns unchanged, including the Authorization header.",
 	"expected one JSON-RPC request object":                            "Send exactly one JSON-RPC 2.0 request object per HTTP POST. This is an MCP client problem, not a problem with your content.",
@@ -235,13 +237,14 @@ var errorHints = map[string]string{
 		"Use a new idempotency_key for new content; reuse a key only to retry exactly the same bytes and password.",
 	"the earlier result of this publish is not available; this retry changed nothing": "This call was taken as a retry of an earlier publish, so the user was " +
 		"not asked, but the record of that attempt has expired or cannot be read. Call list_releases and release_info to see what was published " +
-		"before trying again; if the update is still needed, use a new idempotency_key.",
+		"before trying again; if the update is still needed, use a new idempotency_key." + hintIncomplete,
 	"previous publish outcome is ambiguous; list your uploads before retrying": "An earlier attempt with this idempotency_key may or may not have published. " + hintCheckReleases,
 	"previous publish outcome is ambiguous; list your uploads":                 "The record of an earlier attempt with this idempotency_key is unreadable. " + hintCheckReleases,
-	"original release is no longer active":                                     "This idempotency_key published a release that has since been deleted. Publish again with a new idempotency_key.",
-	"publish failed; list your uploads before retrying with a new key":         "Publishing failed part way and may or may not have activated. " + hintCheckReleases + " Quote request_id if it keeps failing.",
-	"publish outcome is ambiguous; list your uploads before retrying":          "The release may have been published, but its record could not be saved. " + hintCheckReleases,
-	"publisher refused artifact":                                               hintRefused,
+	"original release is no longer active": "The release this idempotency_key published has been deleted, or its record can no longer be read. " +
+		"If you still need it, publish again with a new idempotency_key." + hintIncomplete,
+	"publish failed; list your uploads before retrying with a new key": "Publishing failed part way and may or may not have activated. " + hintCheckReleases + " Quote request_id if it keeps failing.",
+	"publish outcome is ambiguous; list your uploads before retrying":  "The release may have been published, but its record could not be saved. " + hintCheckReleases,
+	"publisher refused artifact":                                       hintRefused,
 	"SPA requires a directory with a root index.html": "Use spa only for a website whose index.html is at the top level (or inside one wrapper " +
 		"directory). Otherwise publish without spa.",
 	"request cancelled or timed out":   hintTimeout,
@@ -263,11 +266,13 @@ var errorHints = map[string]string{
 		"idempotency_key is fine. " + hintPacking,
 
 	// Releases and downloads.
-	"could not list releases":       hintServer,
-	"could not read release policy": hintServer,
-	"could not delete release":      hintServer + " Call release_info to see whether the release still exists.",
-	"invalid stored release":        hintServer,
-	"release file not found":        hintServer,
-	"could not download release":    hintServer,
-	mcpTooLarge:                     "download_release returns files only up to 1 MiB inline. Keep your own copy of large files; release_info still shows the release's metadata.",
+	"could not list releases": hintServer,
+	"could not read release policy": "The server cannot read this release's access policy: access is unknown and visitors are refused, " +
+		"so it is not public. A set_expiry may still have been applied. Tell the server owner, quoting request_id. " +
+		"If the user asks, set_password can usually write a new policy, and delete_release removes the release.",
+	"could not delete release":   hintServer + " Call release_info to see whether the release still exists.",
+	"invalid stored release":     hintServer,
+	"release file not found":     hintServer,
+	"could not download release": hintServer,
+	mcpTooLarge:                  "download_release returns files only up to 1 MiB inline. Keep your own copy of large files; release_info still shows the release's metadata.",
 }

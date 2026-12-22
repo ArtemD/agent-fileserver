@@ -100,8 +100,18 @@ only under the publisher slot.
 
 `sweep_test.go` covers the expiry sweeper beside a damaged and a missing
 manifest: expired releases are deleted, each unreadable one is reported and
-kept, listing and `migrate-policies` still fail, and an unlistable `public/`
-fails the whole sweep.
+kept, the listing is marked incomplete, `migrate-policies` still fails, and an
+unlistable `public/` fails the whole sweep.
+
+`damaged_test.go` covers `list_releases` beside a truncated, invalid,
+wrong-token, wrong-type, symlinked, missing and FIFO manifest, for two accounts
+and their totals; missing, malformed, unreadable and symlinked access policies
+(`"access": "unknown"`, refused visitors, delete still works); one log line per
+damaged record; the unchanged error when `public/` cannot be read; idempotency
+records that never hold the listing fields; and the hints and texts that say an
+incomplete list proves nothing about a missing release. `tests/mcp_live.py`
+only checks that a healthy stack's list carries no marker: the live tests do not
+write to the data directory, so they cannot damage a record.
 
 `recovery_test.go` covers the start of `serve`: every kind of crash leftover is
 removed, including read-only trees; unknown names, wrong types and links are
@@ -387,7 +397,9 @@ it outside the repository as above (CI uses `$RUNNER_TEMP/pw`). Use another
 - `ui_releases.test.mjs`: totals, filter, sort by newest, largest and expiring,
   open, copy, keep forever, delete only after a deliberate second press (mouse,
   touch and keyboard; double click, double tap and held keys do not delete;
-  focus, which a failed delete never takes from the host; a fake clock drives the 500 ms guard and 5 s timeout), and the
+  focus, which a failed delete never takes from the host; a fake clock drives the 500 ms guard and 5 s timeout), the
+  notice for an incomplete list (also with nothing listed), a release with
+  unknown access (never "Public", only delete), and the
   phone-width card layout (375px frame: no sideways scroll, every cell and
   button inside the frame, the table back at 760px).
 - All three walk every state on a phone: `openPanel(file, { phone })` opens the

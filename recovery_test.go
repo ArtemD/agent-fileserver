@@ -2,8 +2,10 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"io/fs"
+	"maps"
 	"net"
 	"os"
 	"os/exec"
@@ -432,7 +434,7 @@ func TestActivationIsDurable(t *testing.T) {
 		return syncDir(p)
 	}
 	v := publishAPI(t, f, `{}`, tarFixture{"index.html", 0, "one", nil})
-	if !slices.Equal(synced, []string{s.manifests, s.public}) {
+	if n := len(synced); n < 2 || !slices.Equal(synced[n-2:], []string{s.manifests, s.public}) {
 		t.Fatal("publish synced", synced)
 	}
 
@@ -453,7 +455,7 @@ func TestActivationIsDurable(t *testing.T) {
 		return syncDir(p)
 	}
 	publishAPI(t, f, `{"token":"`+v.Token+`"}`, tarFixture{"index.html", 0, "two", nil})
-	if n := len(synced); n != 4 || synced[n-1] != s.manifests || !exists(first) {
+	if n := len(synced); n < 4 || !strings.Contains(synced[n-4], "/.revisions/") || synced[n-1] != s.manifests || !exists(first) {
 		t.Fatal("update synced", synced, exists(first))
 	}
 
@@ -468,5 +470,54 @@ func TestActivationIsDurable(t *testing.T) {
 	b, ct := uploadBody(t, []byte(`{}`), fixtureTar(t, tarFixture{"index.html", 0, "three", nil}))
 	if w := f.do("POST", "/_api/v1/releases", b, ct, requestID()); w.Code != 500 || len(entries(t, s.public)) != 1 || snapshot(t, s.manifests, s.policies) != before {
 		t.Fatal(w.Code, w.Body, entries(t, s.public))
+	}
+}
+
+// The read-only modes let Caddy, another user, read a release, so they must be
+// durable too. Copied files are synced with theirs; the rest is synced after it.
+func TestFrozenModesAreDurable(t *testing.T) {
+	f := testAPI(t)
+	s := f.a.s
+	synced := map[string]fs.FileMode{}
+	s.syncDir = func(p string) error {
+		if rel, ok := strings.CutPrefix(p, s.staging+"/"); ok {
+			st, err := os.Lstat(p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, name, _ := strings.Cut(rel, "/")
+			synced[name] = st.Mode().Perm()
+		}
+		return syncDir(p)
+	}
+	big := strings.Repeat("compress me ", 500)
+	publishAPI(t, f, `{"spa":true}`, tarFixture{"index.html", 0, big, nil}, tarFixture{"a/b/c.txt", 0, "x", nil})
+	want := map[string]fs.FileMode{"": 0755, "a": 0555, "a/b": 0555, ".fserver-spa": 0444}
+	if !maps.Equal(synced, want) {
+		t.Fatalf("synced %v, want %v", synced, want)
+	}
+}
+
+// Syncing many directories is slow, so a cancelled publish must stop there.
+func TestFreezeStopsWhenCancelled(t *testing.T) {
+	s := testStore(t)
+	source := t.TempDir()
+	for _, d := range []string{"a", "b", "c", "d"} {
+		if err := os.Mkdir(filepath.Join(source, d), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(source, "index.html"), []byte("x"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	synced := 0
+	s.syncDir = func(string) error { synced++; cancel(); return nil }
+	if _, err := s.stageRelease(ctx, source, false); !errors.Is(err, context.Canceled) || synced != 1 {
+		t.Fatalf("%d directories synced, %v", synced, err)
+	}
+	if left, err := os.ReadDir(s.staging); err != nil || len(left) != 0 {
+		t.Fatal("staging not cleaned", left, err)
 	}
 }

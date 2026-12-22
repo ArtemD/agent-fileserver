@@ -43,6 +43,7 @@
   <div id="main" hidden>
     <p id="head" class="head"></p>
     <p id="trunc" class="note muted" hidden>Showing the newest 1,000</p>
+    <p id="incomplete" class="note error" role="status" hidden>Some releases may be missing: a release record on the server cannot be read. Before publishing one again, ask the server owner.</p>
     <div class="row controls" id="controls">
       <input id="filter" type="search" placeholder="Filter by name, token or link" aria-label="Filter releases" autocomplete="off">
       <select id="sort" aria-label="Sort releases">
@@ -71,7 +72,7 @@
   var $ = function (id) { return document.getElementById(id); };
 
   var entries = [];          // one entry per release: {r, tr, hay, ts, ...}
-  var totals = { count: 0, bytes: 0, expiring: 0, truncated: false };
+  var totals = { count: 0, bytes: 0, expiring: 0, truncated: false, incomplete: false };
   var haveResult = false;
 
   function plural(n, one, many) { return n + " " + (n === 1 ? one : many); }
@@ -117,18 +118,21 @@
     var r = e.r;
     var tr = e.tr;
     var safe = f.safeURL(r.url);
+    // Never call a release public unless the server says so. Visitors are
+    // refused when its policy cannot be read, and only Delete works then.
+    var unknown = typeof r.protected !== "boolean";
     function btn(label, cls, handler) {
       return el("button", { type: "button", class: cls || null, disabled: e.busy, onclick: handler }, label);
     }
     var actions = el("div", { class: "actions" });
     var hadFocus = !!e.del && document.activeElement === e.del;
-    if (safe) {
+    if (!unknown && safe) {
       actions.appendChild(btn("Open", null, function () { onOpen(e); }));
       actions.appendChild(btn(e.copied ? "Copied" : "Copy", null, function () { onCopy(e); }));
-    } else {
+    } else if (!unknown) {
       actions.appendChild(el("span", { class: "muted small" }, "link withheld"));
     }
-    if (r.expires_at) { actions.appendChild(btn("Keep forever", null, function () { onKeep(e); })); }
+    if (!unknown && r.expires_at) { actions.appendChild(btn("Keep forever", null, function () { onKeep(e); })); }
     e.del = btn(e.confirming ? "Confirm delete" : "Delete", e.confirming ? "danger confirm" : "danger", function () { onDelete(e); });
     // A held Enter or Space repeats; only a fresh press may confirm.
     e.del.addEventListener("keydown", function (ev) {
@@ -139,6 +143,9 @@
     var nameCell = el("td", { class: "c-name" },
       el("div", { class: "name" }, nameOf(r)),
       el("div", { class: "tok muted mono" }, r.token || ""));
+    if (unknown) {
+      nameCell.appendChild(el("div", { class: "hint" }, "Visitors cannot open it. Tell the server owner."));
+    }
     if (e.err) {
       nameCell.appendChild(el("div", { class: "rowerr" },
         el("div", { class: "error small" }, String(e.err.error || "Something went wrong")),
@@ -149,7 +156,8 @@
     tr.replaceChildren(
       nameCell,
       el("td", { class: "num c-size" }, f.fmtBytes(r.bytes)),
-      el("td", { class: "c-access" }, el("span", { class: "badge" + (r.protected ? " ok" : "") }, r.protected ? "Password" : "Public")),
+      el("td", { class: "c-access" }, unknown ? el("span", { class: "badge warn" }, "Access unknown")
+        : el("span", { class: "badge" + (r.protected ? " ok" : "") }, r.protected ? "Password" : "Public")),
       el("td", { class: "nowrap c-date" }, dateStr ? el("span", null, el("span", { class: "muted small" }, when + " "), dateStr) : ""),
       el("td", { class: "nowrap c-exp" }, expiryCell(r)),
       el("td", { class: "c-actions" }, actions));
@@ -172,10 +180,11 @@
 
   // ----- header and view -----
   function renderHead() {
-    var parts = [plural(totals.count, "release", "releases"), f.fmtBytes(totals.bytes) + " in total"];
+    var parts = [plural(totals.count, "release", "releases") + (totals.incomplete ? " listed" : ""), f.fmtBytes(totals.bytes) + " in total"];
     parts.push(totals.expiring + " expiring within 7 days");
     $("head").textContent = parts.join(" · ");
     $("trunc").hidden = !totals.truncated;
+    $("incomplete").hidden = !totals.incomplete;
   }
 
   function applyView() {
@@ -197,7 +206,7 @@
     rows.replaceChildren.apply(rows, list.map(function (e) { return e.tr; }));
     if (rows.contains(focus)) { refocus(focus); }
     var empty = $("empty");
-    if (entries.length === 0) { empty.textContent = "No releases yet."; }
+    if (entries.length === 0) { empty.textContent = totals.incomplete ? "No readable releases to show." : "No releases yet."; }
     else if (list.length === 0) { empty.textContent = "No releases match the filter."; }
     empty.hidden = list.length !== 0;
     $("tablewrap").hidden = list.length === 0;
@@ -328,7 +337,8 @@
       count: typeof t.count === "number" ? t.count : list.length,
       bytes: typeof t.total_bytes === "number" ? t.total_bytes : bytes,
       expiring: typeof t.expiring_within_7_days === "number" ? t.expiring_within_7_days : expiring,
-      truncated: t.truncated === true
+      truncated: t.truncated === true,
+      incomplete: t.incomplete === true
     };
     haveResult = true;
     $("status").hidden = true;

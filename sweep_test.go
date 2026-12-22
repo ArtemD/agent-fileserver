@@ -85,9 +85,9 @@ func TestSweepSkipsUnreadableManifests(t *testing.T) {
 			t.Fatalf("audit %v", lines)
 		}
 	}
-	// Everything that reports releases stays strict.
-	if _, err = f.a.s.list(); err == nil {
-		t.Fatal("list skipped a damaged manifest")
+	// Migration stays strict; list_releases says that it is incomplete.
+	if l := listReleases(t, f); !l.Incomplete {
+		t.Fatalf("list skipped a damaged manifest silently: %s", l.raw)
 	}
 	if err = f.a.s.migratePolicies(); err == nil {
 		t.Fatal("migrate-policies skipped a damaged manifest")

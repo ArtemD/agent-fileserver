@@ -498,7 +498,7 @@ func (s *store) stageRelease(ctx context.Context, source string, spa bool) (_ *s
 			return nil, err
 		}
 	}
-	if err = freeze(stage); err != nil {
+	if err = s.freeze(ctx, stage); err != nil {
 		return nil, err
 	}
 	return r, nil
@@ -820,8 +820,12 @@ func copySourceContext(ctx context.Context, root *os.Root, src sourceFile, dst s
 	if n != src.info.Size() || end.Size() != src.info.Size() || !end.ModTime().Equal(src.info.ModTime()) {
 		return fmt.Errorf("source %q changed during copying", src.rel)
 	}
-	return out.Sync()
+	return syncFrozen(out)
 }
+
+// syncFrozen makes the bytes and the final read-only mode durable together, so
+// that visitors can still read the file after a power loss.
+func syncFrozen(f *os.File) error { return errors.Join(f.Chmod(0444), f.Sync()) }
 
 func compressible(name string) bool {
 	switch strings.ToLower(filepath.Ext(name)) {
@@ -862,7 +866,10 @@ func (s *store) compressContext(ctx context.Context, src string) error {
 					return e
 				}
 				_, copyErr := io.Copy(z, contextReader{ctx, in})
-				e = errors.Join(copyErr, z.Close(), in.Close())
+				if e = errors.Join(copyErr, z.Close(), in.Close()); e != nil {
+					tmp.Close()
+					return e
+				}
 			} else {
 				cmd := exec.CommandContext(ctx, "brotli", "-q", "6", "-c", "--", src)
 				cmd.WaitDelay = 2 * time.Second
@@ -878,7 +885,7 @@ func (s *store) compressContext(ctx context.Context, src string) error {
 				}
 			}
 			if e == nil {
-				e = tmp.Sync()
+				e = syncFrozen(tmp)
 			}
 			st, statErr := tmp.Stat()
 			e = errors.Join(e, statErr, tmp.Close())
@@ -897,9 +904,11 @@ func (s *store) compressContext(ctx context.Context, src string) error {
 	return nil
 }
 
-func freeze(root string) error {
+// freeze sets the final modes and makes them durable. Copied and compressed
+// files already have theirs.
+func (s *store) freeze(ctx context.Context, root string) error {
 	return filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
+		if err = errors.Join(err, ctx.Err()); err != nil {
 			return err
 		}
 		mode := fs.FileMode(0444)
@@ -912,7 +921,14 @@ func freeze(root string) error {
 		if path == root {
 			mode = 0755
 		}
-		return os.Chmod(path, mode)
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		if !d.IsDir() && info.Mode().Perm() == mode {
+			return nil
+		}
+		return errors.Join(os.Chmod(path, mode), s.syncDir(path))
 	})
 }
 func removeStage(path string) {
@@ -927,7 +943,8 @@ func removeStage(path string) {
 	_ = os.RemoveAll(path)
 }
 
-// syncDir makes the names in a directory survive a power loss.
+// syncDir makes the names in a directory, or the mode of any file, survive a
+// power loss.
 func syncDir(path string) error {
 	d, err := os.Open(path)
 	if err != nil {
@@ -967,12 +984,24 @@ func (s *store) activeManifest(token string) (manifest, error) {
 	if !st.IsDir() {
 		return m, fmt.Errorf("release %s is not a real directory", token)
 	}
-	p := filepath.Join(s.manifests, token+".json")
-	f, err := os.OpenFile(p, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+	dir, err := os.OpenRoot(s.manifests)
+	if err != nil {
+		return m, err
+	}
+	defer dir.Close()
+	// O_NONBLOCK: a FIFO in place of a manifest must not hang while locked.
+	f, err := dir.OpenFile(token+".json", os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return m, err
 	}
 	defer f.Close()
+	if st, err = f.Stat(); err != nil || !st.Mode().IsRegular() {
+		return m, fmt.Errorf("manifest of %s is not a regular file", token)
+	}
+	// os.Root follows links that stay in the directory, despite O_NOFOLLOW.
+	if named, e := dir.Lstat(token + ".json"); e != nil || !os.SameFile(named, st) {
+		return m, fmt.Errorf("manifest of %s is a link or was replaced", token)
+	}
 	if err = json.NewDecoder(f).Decode(&m); err != nil {
 		return m, err
 	}
@@ -1001,45 +1030,11 @@ func (s *store) info(token string) (manifest, error) {
 	defer unlock()
 	return s.activeManifest(token)
 }
-func (s *store) list() ([]manifest, error) {
-	unlock, err := s.lock()
-	if err != nil {
-		return nil, err
-	}
-	defer unlock()
-	entries, err := os.ReadDir(s.public)
-	if err != nil {
-		return nil, err
-	}
-	result := []manifest{}
-	for _, entry := range entries {
-		if !validToken(entry.Name()) || !entry.IsDir() {
-			continue
-		}
-		m, e := s.activeManifest(entry.Name())
-		if e != nil {
-			return nil, e
-		}
-		result = append(result, m)
-	}
-	sort.Slice(result, func(i, j int) bool {
-		if result[i].CreatedAt.Equal(result[j].CreatedAt) {
-			return result[i].Token < result[j].Token
-		}
-		return result[i].CreatedAt.After(result[j].CreatedAt)
-	})
-	return result, nil
-}
 
-// expiredReleases is the sweeper's enumeration, under one lock. Unlike list it
-// goes past a release whose manifest cannot be read and returns its token, so
-// one damaged manifest does not keep every other expired release on disk.
-func (s *store) expiredReleases(now time.Time) (expired, unreadable []string, _ error) {
-	unlock, err := s.lock()
-	if err != nil {
-		return nil, nil, err
-	}
-	defer unlock()
+// scanLocked reads every active release, newest first. It goes past a release
+// whose manifest cannot be read and returns its token, so one damaged manifest
+// hides only its own release. The caller holds the publisher lock.
+func (s *store) scanLocked() (releases []manifest, unreadable []string, _ error) {
 	entries, err := os.ReadDir(s.public)
 	if err != nil {
 		return nil, nil, err
@@ -1050,7 +1045,32 @@ func (s *store) expiredReleases(now time.Time) (expired, unreadable []string, _ 
 		}
 		if m, e := s.activeManifest(entry.Name()); e != nil {
 			unreadable = append(unreadable, entry.Name())
-		} else if m.expired(now) {
+		} else {
+			releases = append(releases, m)
+		}
+	}
+	sort.Slice(releases, func(i, j int) bool {
+		if releases[i].CreatedAt.Equal(releases[j].CreatedAt) {
+			return releases[i].Token < releases[j].Token
+		}
+		return releases[i].CreatedAt.After(releases[j].CreatedAt)
+	})
+	return releases, unreadable, nil
+}
+
+// expiredReleases is the sweeper's enumeration, under one lock.
+func (s *store) expiredReleases(now time.Time) (expired, unreadable []string, _ error) {
+	unlock, err := s.lock()
+	if err != nil {
+		return nil, nil, err
+	}
+	defer unlock()
+	releases, unreadable, err := s.scanLocked()
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, m := range releases {
+		if m.expired(now) {
 			expired = append(expired, m.Token)
 		}
 	}

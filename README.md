@@ -172,7 +172,7 @@ Just ask your agent, for example:
 | Tool | Purpose |
 |---|---|
 | `server_info` | Check identity, limits, default expiry and free disk space |
-| `list_releases` | List recent releases with totals and expiry |
+| `list_releases` | List recent releases with totals and expiry; says when the list is incomplete |
 | `release_info` | Inspect one release |
 | `publish_files` | Publish a few UTF-8 or base64 files |
 | `publish_archive` | Unpack a base64 ZIP, tar or tar.gz on the server |
@@ -214,7 +214,7 @@ without a panel.
 | Panel | Shown for | What it does |
 |---|---|---|
 | Release card | `publish_files`, `publish_archive`, `release_info`, `set_expiry`, `set_password`, `remove_password` | The link with copy and open buttons, access, size, dates and expiry, with *Keep 30 days*, *1 year* and *forever* buttons where they would make the link last longer |
-| Releases dashboard | `list_releases` | Totals, a filter, sorting by newest, largest or expiring, and per release: open, copy, keep forever and delete (a second click or tap, after a short pause, confirms). On a phone each release is a card instead of a table row |
+| Releases dashboard | `list_releases` | Totals, a filter, sorting by newest, largest or expiring, and per release: open, copy, keep forever and delete (a second click or tap, after a short pause, confirms). On a phone each release is a card instead of a table row. It says when a damaged record leaves the list incomplete |
 | Upload panel | `upload_from_computer` | You drop or pick a file; the panel checks its SHA-256, asks for a ticket, sends the bytes with a progress bar and shows the release |
 
 Ask *"let me upload a file from my computer"* to get the upload panel. A
@@ -263,6 +263,8 @@ Leave out options you do not want to set: an empty `password`, `token` or
 Every publish needs an `idempotency_key`. To retry within 24 hours, use the
 same agent key, idempotency key, bytes and options. With a different agent
 key, after 24 hours or if unsure, check `list_releases` first to avoid a duplicate.
+If the list says it is incomplete, a missing release may only have a damaged
+record: ask the server owner before publishing it again.
 
 A publish creates a new URL unless it passes `token`: then the content
 of that release is replaced and its link stays the same (a single-file release
