@@ -81,16 +81,17 @@ jobs:
         run: make test
       - name: Released binaries for the rollback test, built outside the checkout
         run: |
-          git fetch --no-tags --depth=1 origin refs/tags/v0.12.0:refs/tags/v0.12.0 refs/tags/v0.13.0:refs/tags/v0.13.0
-          for tag in v0.12.0 v0.13.0; do
+          git fetch --no-tags --depth=1 origin refs/tags/v0.12.0:refs/tags/v0.12.0 refs/tags/v0.13.0:refs/tags/v0.13.0 refs/tags/v0.15.0:refs/tags/v0.15.0
+          for tag in v0.12.0 v0.13.0 v0.15.0; do
             mkdir "$RUNNER_TEMP/$tag"
             git archive "$tag" | tar -x -C "$RUNNER_TEMP/$tag"
             (cd "$RUNNER_TEMP/$tag" && go build -o "$RUNNER_TEMP/agent-fileserver-$tag" .)
           done
-      - name: Older releases read the key registry after a rollback
+      - name: Older releases read the key registry and commented releases after a rollback
         env:
           FSERVER_TEST_V0_12_0: ${{ runner.temp }}/agent-fileserver-v0.12.0
           FSERVER_TEST_V0_13_0: ${{ runner.temp }}/agent-fileserver-v0.13.0
+          FSERVER_TEST_V0_15_0: ${{ runner.temp }}/agent-fileserver-v0.15.0
         run: make rollback-test
 
   ui:

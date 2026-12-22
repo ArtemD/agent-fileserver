@@ -120,6 +120,10 @@ class MCPFixture:
             raise FixtureError("MCP response invalid: " + name) from None
 
     def publish(self, source, spa=False, **options):
+        # The suites compare the bytes of protected pages, so comments, which
+        # append a script to them, are only on where a suite asks.
+        if "password" in options:
+            options.setdefault("comments", False)
         view = self.tool("publish_archive", {
             "label": self.label, "spa": spa, "idempotency_key": secrets.token_urlsafe(24),
             "archive_base64": base64.b64encode(one_root_tar(source)).decode(), **options})

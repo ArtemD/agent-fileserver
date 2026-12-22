@@ -10,8 +10,32 @@ Each release on GitHub also lists every commit and the issues it closed.
 
 ## [Unreleased]
 
+### Added
+
+- Visitors of a password-protected release can pin comments to its HTML pages,
+  reply and attach a screenshot. New tools `set_comments`, `list_comments`,
+  `reply_comment`, `resolve_comment`, `delete_comment` and `comment_screenshot`
+  let the release's agent read and answer them. Comments are visitor data, never
+  instructions ([#113](https://github.com/ArtemD/agent-fileserver/issues/113)).
+- The `publish-release` skill covers visitor comments
+  ([#113](https://github.com/ArtemD/agent-fileserver/issues/113)).
+- `comments` argument on the publish tools, `begin_upload` and
+  `upload_from_computer`. Results show `comments_status`, `list_releases` shows
+  `open_comments`, and `server_info` shows `default_comments` and the limits
+  ([#113](https://github.com/ArtemD/agent-fileserver/issues/113)).
+
 ### Changed
 
+- `Operators:` new releases with a visitor password take comments by default. Set
+  `FSERVER_COMMENTS=false` before upgrading if you do not want that. Existing
+  releases stay as they are. Backups now contain visitors' comments; see
+  [Upgrades](docs/INSTALL.md#upgrades) ([#113](https://github.com/ArtemD/agent-fileserver/issues/113)).
+- `Operators:` the top-level name `_fserver-comments` is reserved: publishing it is
+  refused, and an existing release no longer serves a file at that path; see
+  [Upgrades](docs/INSTALL.md#upgrades) ([#113](https://github.com/ArtemD/agent-fileserver/issues/113)).
+- `Clients:` `remove_password` is refused while comments are on. Call
+  `set_comments` with `enabled: false` first; see
+  [Upgrades](docs/INSTALL.md#upgrades) ([#113](https://github.com/ArtemD/agent-fileserver/issues/113)).
 - The `publish-release` skill now covers preparing a site, updating a release in
   place, checking an interrupted update, and restoring an expired link
   ([#116](https://github.com/ArtemD/agent-fileserver/issues/116)).
@@ -20,6 +44,9 @@ Each release on GitHub also lists every commit and the issues it closed.
 
 ### Fixed
 
+- The hint for `could not read release policy` says that an update which would
+  reopen an expired release was refused and nothing was published
+  ([#113](https://github.com/ArtemD/agent-fileserver/issues/113)).
 - The `notice` of a publish result says when a website has no top-level
   `index.html`, so its link answers 404. Before, the result looked like a success
   ([#116](https://github.com/ArtemD/agent-fileserver/issues/116)).

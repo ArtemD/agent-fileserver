@@ -13,9 +13,10 @@ import (
 )
 
 // Every error string a handler or tool can return has a next-step hint, so an
-// agent never gets a bare "something failed".
+// agent never gets a bare "something failed". Some are returned with their
+// status, as checkViewer and the comment store's mapping do, or set beside it.
 func TestEveryErrorHasHint(t *testing.T) {
-	call := regexp.MustCompile(`(?:apiError|apiErrorDetail|visitorError)\(w, \d+, id, "([^"]+)"|mcpFailure(?:Detail)?\("([^"]+)"|skillError\(jsonrpc\.Code\w+, "([^"]+)"`)
+	call := regexp.MustCompile(`(?:apiError|apiErrorDetail|visitorError)\(w, \d+, id, "([^"]+)"|mcpFailure(?:Detail)?\("([^"]+)"|skillError\(jsonrpc\.Code\w+, "([^"]+)"|return [45]\d\d, "([^"]+)"|commentStoreError\(w, id, err, "([^"]+)"|commentBody\(w, r, id, \w+, "([^"]+)"|status, (?:msg|problem) :?= [45]\d\d, "([^"]+)"`)
 	files, err := os.ReadDir(".")
 	if err != nil {
 		t.Fatal(err)
@@ -30,7 +31,7 @@ func TestEveryErrorHasHint(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, m := range call.FindAllStringSubmatch(string(b), -1) {
-			msg := m[1] + m[2] + m[3]
+			msg := strings.Join(m[1:], "")
 			found++
 			if strings.TrimSpace(errorHints[msg]) == "" {
 				t.Errorf("%s: error %q has no hint in errorHints", f.Name(), msg)

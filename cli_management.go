@@ -220,6 +220,9 @@ func runManagement(args []string, stdout, stderr io.Writer) error {
 		if cfg.DefaultAfterExpiry, err = envAfterExpiry("FSERVER_AFTER_EXPIRY"); err != nil {
 			return err
 		}
+		if cfg.DefaultComments, err = envSwitch("FSERVER_COMMENTS"); err != nil {
+			return err
+		}
 		recordVisits, err := envSwitch("FSERVER_RECORD_VISITS")
 		if err != nil {
 			return err

@@ -43,6 +43,7 @@ var uiToolPanels = map[string]string{
 	"set_expiry":           uiReleaseURI,
 	"set_password":         uiReleaseURI,
 	"remove_password":      uiReleaseURI,
+	"set_comments":         uiReleaseURI,
 	"list_releases":        uiReleasesURI,
 	"upload_from_computer": uiUploadURI,
 }

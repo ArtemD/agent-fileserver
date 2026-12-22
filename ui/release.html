@@ -101,6 +101,10 @@
     row.appendChild(el("span", { class: "badge" }, fserver.fmtBytes(v.bytes)));
     var n = typeof v.files === "number" ? v.files : 0;
     row.appendChild(el("span", { class: "badge" }, plural(n, "file", "files")));
+    if (v.comments === true) {
+      var open = v.comments_status && v.comments_status.open_comments;
+      row.appendChild(el("span", { class: "badge" }, "Comments on" + (typeof open === "number" ? ", " + open + " open" : "")));
+    }
     return row;
   }
 
@@ -208,6 +212,8 @@
         render(current);
         return;
       }
+      // set_expiry says nothing about open comments; keep the count shown.
+      if (d.comments === true && !d.comments_status) { d.comments_status = current.comments_status; }
       note = { kind: "ok", text: "Saved" };
       render(d);
       fserver.updateContext("Release " + d.token + (d.expires_at ? " now expires at " + d.expires_at : " now never expires"));

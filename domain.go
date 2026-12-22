@@ -281,7 +281,7 @@ func (s *store) frontRelease(token string, now time.Time) (manifest, accessPolic
 		return manifest{}, accessPolicy{}, errFrontGone
 	}
 	m, err := s.activeManifest(token)
-	if err != nil || m.account() != defaultAccount || m.expired(now) {
+	if err != nil || m.account() != defaultAccount || m.expired(now) || m.Comments && !s.copyIntact(m) {
 		return manifest{}, accessPolicy{}, errFrontGone
 	}
 	p, err := s.readPolicy(token)
@@ -643,7 +643,7 @@ func (a *apiServer) serveFavicon(w http.ResponseWriter, r *http.Request, id stri
 	sum := sha256.Sum256(icon)
 	etag := `"` + hex.EncodeToString(sum[:]) + `"`
 	if rw, ok := w.(*apiResponse); ok {
-		rw.revalidate = true
+		rw.revalidate = "public, no-cache"
 	}
 	w.Header().Set("ETag", etag)
 	for _, tag := range strings.Split(strings.Join(r.Header.Values("If-None-Match"), ","), ",") {

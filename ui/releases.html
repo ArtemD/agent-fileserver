@@ -172,7 +172,8 @@
       nameCell,
       el("td", { class: "num c-size" }, f.fmtBytes(r.bytes)),
       el("td", { class: "c-access" }, unknown ? el("span", { class: "badge warn" }, "Access unknown")
-        : el("span", { class: "badge" + (r.protected ? " ok" : "") }, r.protected ? "Password" : "Public")),
+        : el("span", { class: "badge" + (r.protected ? " ok" : "") }, r.protected ? "Password" : "Public"),
+        r.comments === true ? el("div", { class: "muted small" }, "Comments on, " + (r.open_comments || 0) + " open") : null),
       el("td", { class: "nowrap c-date" }, dateStr ? el("span", null, el("span", { class: "muted small" }, when + " "), dateStr) : ""),
       el.apply(null, ["td", { class: "nowrap c-exp" }].concat(expiryCell(r))),
       el("td", { class: "c-actions" }, actions));

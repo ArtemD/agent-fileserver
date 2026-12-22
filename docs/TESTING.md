@@ -15,10 +15,10 @@ directory (`TMPDIR`) for Go tests and the commit guard's fake GitHub CLI.
 | `make verify` | Local lint, race and panel tests. No live stack, commit range or deployment checks. |
 | `make lint` | Go vet, formatting, modules, script syntax, guard self-tests and consistency, including generated docs. |
 | `make test` | Go race tests. Export `FSERVER_TEST_CADDY_BIN` as described below; install Brotli. |
-| `make ui-test` | All panel tests with the Playwright and Chromium setup below. |
+| `make ui-test` | All panel and comment script browser tests with the Playwright and Chromium setup below. |
 | `make docs-check` | Check generated tables and deployment defaults without writing the checkout. Requires Go and Python, not Docker. |
 | `make docs` | Rewrite only the marked tables. Review the diff before staging. |
-| `make rollback-test` | Released binaries against a key registry with admin keys, see [below](#rollback-test). No stack or Docker. |
+| `make rollback-test` | Released binaries against a key registry with admin keys and a release with comments, see [below](#rollback-test). No stack or Docker. |
 | `make integration` | All live tests, including large uploads. Only on a disposable host with the test stack already running and `FSERVER_DISPOSABLE_HOST=1`. Never run on an installation host. |
 
 ### Documentation checks
@@ -69,17 +69,25 @@ python3 tests/geoip_fixture.py check       # testdata/country.mmdb is current
 `tests/registry_rollback.py` (`make rollback-test`) creates user and admin keys
 with the new binary, then has the `v0.12.0` and `v0.13.0` binaries list,
 authenticate, create and revoke keys in that data, and checks that admin levels
-and revocations are right again with the new one. It uses a temporary data
+and revocations are right again with the new one. It also publishes a release
+with comments on, has the `v0.15.0` binary serve it, and checks that this shows
+the original page, leaves `data/comments` byte for byte, and that the comments
+return with the new binary. It also repeats an identical publish with a
+password, the same `idempotency_key` and no `comments` argument on the other
+version, from `v0.15.0` to the new binary and back: the same token and no
+second release. It uses a temporary data
 directory and private Unix sockets, and needs Go and curl. Build the old
 binaries outside the checkout:
 
 ```sh
 dir=$(mktemp -d)
-for tag in v0.12.0 v0.13.0; do
+for tag in v0.12.0 v0.13.0 v0.15.0; do
   mkdir "$dir/$tag" && git archive "$tag" | tar -x -C "$dir/$tag"
   (cd "$dir/$tag" && go build -o "$dir/agent-fileserver-$tag" .)
 done
-FSERVER_TEST_V0_12_0="$dir/agent-fileserver-v0.12.0" FSERVER_TEST_V0_13_0="$dir/agent-fileserver-v0.13.0" make rollback-test
+FSERVER_TEST_V0_12_0="$dir/agent-fileserver-v0.12.0" \
+FSERVER_TEST_V0_13_0="$dir/agent-fileserver-v0.13.0" \
+FSERVER_TEST_V0_15_0="$dir/agent-fileserver-v0.15.0" make rollback-test
 ```
 
 The temporary directory must allow executing files. `FSERVER_TEST_NEW` names a
@@ -262,6 +270,27 @@ behaviour of `/_upload`: the `OPTIONS` preflight, the headers on every response,
 no `Access-Control-Allow-Credentials`, management keys still refused, and
 `/mcp` still strict about `Origin`.
 
+Visitor comments have five Go test files:
+
+- `comments_test.go`: the store. Input validation, retries, replies and
+  threads, concurrent writes, limits, damaged files and links, failed writes,
+  screenshot claims and cleanup, and image re-encoding with metadata removed.
+- `comments_view_test.go`: the commented copy and turning comments on and off.
+  Publish and update choices, untouched originals and downloads, the reserved
+  name, the disk reserve and builds that run at once, failures, races, restart
+  cleanup and damaged copies.
+- `comments_mcp_test.go`: the six tools and their refusals, the `comments`
+  argument, `comments_status`, paging, confirmation of `delete_comment` and the
+  update prompt, and that replay records hold no comment fields.
+- `comments_http_test.go`: the public route. The password, cross-site
+  refusals, state and free space checked again before a write, reads that leave
+  the publisher lock free, refused bodies, rate limits, stalled bodies, disk
+  space and audit lines.
+- `comments_caddy_test.go`: the same route through real Caddy in both modes.
+
+The last one and `TestCaddyServesCommentedCopy` need
+`FSERVER_TEST_CADDY_BIN` (below).
+
 `lifecycle_test.go` covers the release lifecycle: expiry (default and
 `expires_in_days`, `set_expiry`, 404 from the instant of expiry before the
 sweeper, the sweeper's re-check under the lock, legacy manifests that never expire), update in place (token and URL kept,
@@ -421,7 +450,9 @@ list, read, change or delete them. Shared helper: `tests/mcp_fixture.py`.
 - `container_sandbox.py` inspects the running containers: non-root users,
   read-only root filesystems, dropped capabilities, no-new-privileges, the API
   has no network and a read-only key registry, Caddy mounts only public bytes
-  read-only, both are healthy and restart automatically. It also plants crash
+  read-only, both are healthy and restart automatically. It also publishes a
+  release with a comment and a screenshot and checks that the stored files are
+  private to the service and served only through the comment route. It also plants crash
   leftovers, shows that a second service on the same data is refused and
   removes nothing, and restarts `api` to see them removed. With visit
   recording on it also checks that a counted visit survives that restart.
@@ -437,6 +468,17 @@ list, read, change or delete them. Shared helper: `tests/mcp_fixture.py`.
   no raw `User-Agent` or referrer path, limit refusals with a hint and
   `release not found` for another account. With recording off it checks only
   that the answer says so, then skips the counting.
+- `mcp_live.py` publishes releases with comments and checks them through Caddy:
+  untouched downloads, posting, replying, retries and screenshots, the password
+  and same-origin checks, concurrent writes, the agent tools, account
+  separation, update, off and on, password change and deletion. With
+  `FSERVER_DISPOSABLE_HOST=1` it also checks that deletion removed the stored
+  comments, and that they survive an `api` restart and return after expiry
+  (`test_97`, which edits its own release's manifest).
+- `access_logging.py` also publishes a release with comments under a fixture key
+  (`FSERVER_TEST_ADMIN`), sends comment requests and checks that names, texts,
+  the release password and key headers are not in the access log. It deletes the
+  release and revokes the key.
 - `http_acceptance.py` checks static MIME, compression, caching (public
   releases are `public, no-cache` with an ETag) and ranges, SPA/404,
   denial behaviour, that release URLs ignore query strings, and immutable
@@ -472,6 +514,9 @@ list, read, change or delete them. Shared helper: `tests/mcp_fixture.py`.
   is lower than the suite's total; `FSERVER_TEST_DEFAULT_EXPIRY_DAYS` (default
   90) and `FSERVER_TEST_DEFAULT_AFTER_EXPIRY` (default `keep`) are the
   `default_expiry_days` and `default_after_expiry` they expect from the stack.
+  The comment tests (50 to 57) have a key of their own as well, and
+  `FSERVER_TEST_DEFAULT_COMMENTS` (default `true`) is the `default_comments` the
+  suite expects.
 - `access_logging.py` checks unsampled logs, secret redaction (including
   `X-Auth-Token` and an upload ticket in `Authorization`) and, over public
   HTTPS, that a caller cannot forge its IP via `X-Forwarded-For`. It reads `logs/access.json` with sudo (`FSERVER_TEST_LOG`).
@@ -523,7 +568,8 @@ separate from the live protocol and mock browser suites.
 
 ## Panel browser tests (no running stack needed)
 
-The three MCP Apps panels are tested in a real browser against a mock MCP Apps
+The three MCP Apps panels and the visitor comment script are tested in a real
+browser. The panels run against a mock MCP Apps
 host, `tests/ui_host.mjs`. The mock host opens a panel in a sandboxed iframe
 (`allow-scripts allow-forms`, so an opaque origin like Claude's), answers the
 `ui/initialize` handshake, delivers `tool-input` and `tool-result` notifications,
@@ -538,6 +584,7 @@ export NODE_PATH=/tmp/pw/node_modules
 node tests/ui_release.test.mjs      # release card
 node tests/ui_releases.test.mjs     # releases dashboard
 node tests/ui_upload.test.mjs       # upload panel
+node tests/ui_comments.test.mjs     # visitor comment script
 ```
 
 Each exits non-zero on failure. Playwright is not a project dependency: install
@@ -558,7 +605,14 @@ it outside the repository as above (CI uses `$RUNNER_TEMP/pw`). Use another
   unknown access (never "Public", only delete), and the
   phone-width card layout (375px frame: no sideways scroll, every cell and
   button inside the frame, the table back at 760px).
-- All three walk every state on a phone: `openPanel(file, { phone })` opens the
+- `ui_comments.test.mjs`: `ui/comments.js` on sample pages served by a local
+  mock of the comment route. Pinning without the page seeing the click, threads
+  and markup shown as text, retries, polling, a changed password, server
+  errors, pins on changed and scrolling pages, odd pages (fragments, hostile
+  styles, a strict policy, a replaced body, hash routes), keyboard use,
+  screenshots and both phone widths. `FSERVER_UI_SHOTS=<folder>` also writes
+  screenshots.
+- All three panel tests walk every state on a phone: `openPanel(file, { phone })` opens the
   panel with touch, a coarse pointer and a mobile viewport in a frame from
   `PHONES` (320 and 375px), and `expectPhoneFit` fails on a sideways scroll, an
   element or a line of text outside the frame, a control under 44×44px (`TOUCH`)
@@ -582,7 +636,7 @@ it outside the repository as above (CI uses `$RUNNER_TEMP/pw`). Use another
   titled "Website"; the upload tests check that the password and the upload
   ticket never appear in the panel. Every test checks that the panel raises no
   script errors.
-- All three check sizing in a frame taller than the panel (`FRAME` in
+- All three panel tests check sizing in a frame taller than the panel (`FRAME` in
   `ui_host.mjs`, 760×900): the last `size-changed` equals the content box and is
   below the frame height, nothing is sent before `initialized`, an identical
   size is never sent twice, and repeated `resize()` calls with nothing changed
@@ -665,7 +719,7 @@ verified merge commit, never the pre-merge branch. See [release steps](../AGENTS
 releases) runs a **workflows** job (actionlint, with shellcheck on `run:` blocks),
 a **commits** job (`check_commits.py` on the pushed range), the
 unit/static checks on Go 1.26 and 1.27 (with `make rollback-test` against
-binaries built from the fetched `v0.12.0` and `v0.13.0` tags), a **ui** job that installs Playwright
+binaries built from the fetched `v0.12.0`, `v0.13.0` and `v0.15.0` tags), a **ui** job that installs Playwright
 1.63.0 and Chromium outside the checkout
 (`npm install --no-save --prefix "$RUNNER_TEMP/pw" playwright@1.63.0`, then that
 install's `playwright install --with-deps chromium`, with `NODE_PATH` pointing

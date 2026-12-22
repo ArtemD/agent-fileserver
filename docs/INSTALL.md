@@ -34,6 +34,7 @@ cp .env.example .env    # then edit
 | `FSERVER_MAX_ENTRIES` | Optional. Most files and directories in an uploaded archive (ZIP is limited to 65,534 anyway) |
 | `FSERVER_DEFAULT_EXPIRY_DAYS` | Optional. Days until a new release's link stops working; default `90`, `0` means new releases never expire. Range 0 to 3650. An agent can override it per release with `expires_in_days` or `set_expiry`; `server_info` shows it as `default_expiry_days` |
 | `FSERVER_AFTER_EXPIRY` | Optional. What happens to a new release's files after it expires: `keep` (default) or `delete` (removed permanently). Any other value stops the service from starting. An agent can override it per release with `after_expiry`; `server_info` shows it as `default_after_expiry`. See [Expiry](#expiry) |
+| `FSERVER_COMMENTS` | Optional. `true` (default) turns [visitor comments](MCP.md#comments) on for new releases that have a visitor password, unless the agent says otherwise; `false` leaves them off unless an agent asks. Existing releases keep their own choice. Any other value stops the service at start. `server_info` shows it as `default_comments` |
 | `FSERVER_RECORD_VISITS` | Optional. `true` (default) records [visits](#visit-records) to releases; `false` records nothing new. Any other value stops the service at start. `server_info` shows it as `visits.recording` |
 | `FSERVER_COUNTRY_SOURCE` | Optional. Where the [country](#country) of a new visit comes from: `header` (default, Cloudflare's) or `dbip` (the local database). Any other value stops the service at start |
 | `COMPOSE_PROFILES` | Set to `geoip` to run the [country database](#country) updater |
@@ -158,12 +159,13 @@ admin keys few, and give everyday agents user keys. Their hashes are listed in
 | Item | Purpose |
 |---|---|
 | `api` container (`agent-fileserver:local`, UID 10001) | MCP service; **no network**, private Unix socket only. The MCP Apps panels (`ui/`) are embedded in its binary, so there is nothing extra to deploy or mount |
-| `caddy` container (`caddy:2.11.9-alpine`, UID 10002) | Public edge; serves `data/public` read-only, sends the service only `/mcp`, the ticket-only `PUT /_upload` and `GET`/`HEAD` of `/` and `/favicon.ico` |
+| `caddy` container (`caddy:2.11.9-alpine`, UID 10002) | Public edge; serves `data/public` read-only, sends the service only `/mcp`, the ticket-only `PUT /_upload`, [visitor comments](ARCHITECTURE.md#visitor-comments) and `GET`/`HEAD` of `/` and `/favicon.ico` |
 | `admin` (profile, on demand) | Key administration; no network |
 | `geoip` (profile `geoip`, optional; `agent-fileserver:local`, UID 10003) | Downloads the [country database](#country); its own network, no ports, mounts only the `geoip` volume |
 | `init` (one-shot) | Creates host directories with the right owners, then exits |
-| `data/public/` | Immutable public release bytes |
+| `data/public/` | Immutable public release bytes, and the commented copies of releases with comments on |
 | `data/{policies,manifests,credentials,staging,incoming,trash,api-state}/` | Private state (`0700`, UID 10001) |
+| `data/comments/` | Private visitor comments, names and screenshots (`0700`, UID 10001) |
 | `data/domain/` | [Front page and favicon](#front-page-and-favicon), created at the first change (`0700`, UID 10001) |
 | `data/visits/` | Private [visit records](#visit-records), one file per release (`0700`, UID 10001) |
 | `logs/access.json` | Private rotated JSON access log (`0600`, UID 10002; read with `sudo`) |
@@ -358,6 +360,9 @@ less often, up to every 6 hours. Each check writes one line to
 the `database_date`. A database older than 90 days still answers lookups, but
 `server_info` shows `"database_old": true`.
 
+On a first install, a `could not open the country database` line in
+`docker compose logs api` is harmless until the updater has downloaded the file.
+
 **Set both lines or neither:**
 
 | Set | What happens |
@@ -507,6 +512,58 @@ new domain from the first response; no migration runs and no manifest is
 rewritten. Links already handed out on the old domain keep working only while
 that hostname still reaches this server, so keep it pointed here (or redirect
 it) until those links have aged out.
+
+**Upgrading to the release with visitor comments (0.16.0):** people who know a
+release password can comment on its HTML pages. No data is migrated, and keys and
+links do not change.
+
+What changes:
+
+- Existing releases stay **without** comments until an agent calls
+  `set_comments`, or updates one with `comments: true`.
+- New password-protected releases get comments unless `FSERVER_COMMENTS=false`.
+- A release with comments on takes more disk space: a second copy of its pages,
+  plus visitors' comments and screenshots.
+- `_fserver-comments` is now a reserved name. New publishes with a top-level file
+  or folder of that name, in any letter case, are refused. An existing release
+  that has one cannot turn comments on, and that path is no longer served as a
+  file.
+- Agents get six new [comment tools](MCP.md#comments).
+
+1. **If you do not want comments on new releases,** add this line to `.env`
+   **before** upgrading:
+
+   ```ini
+   FSERVER_COMMENTS=false
+   ```
+
+2. Find releases that use the reserved name. This prints only release tokens,
+   which are part of their links: keep them private.
+
+   ```sh
+   DATA=./data   # your FSERVER_DATA_DIR
+   sudo find "$DATA/public" -iname _fserver-comments -printf '%P\n' |
+     awk -F/ 'NF == 2 || (NF == 5 && $2 == ".revisions") {print $1}' | sort -u
+   ```
+
+   No output means none. If a listed file must keep working, rename it in the
+   source and publish the update before upgrading.
+3. Upgrade with the steps above (`--force-recreate` matters: Caddy needs the new
+   route).
+4. Check: `server_info` shows the new version, `default_comments` as you chose it
+   and a `comments` object; `release_info` of an older release shows
+   `comments_status` with `enabled: false`; `python3 tests/mcp_live.py` passes.
+5. Include `data/comments` in your [backups](#backups-and-restore) and treat it as
+   private.
+
+**Rolling back.** Check out the previous release tag and recreate the containers.
+The older version ignores comments and serves the original pages; `data/comments`
+stays untouched. An update or `set_expiry` made by the older version drops the
+release's choice (stored comments remain; `set_comments` turns them on again
+after upgrading). If the older version removed the password of a commented
+release and did not change it otherwise, that release answers 404 after you
+upgrade again, until an agent sets a password (`set_password`) or turns its
+comments off (`set_comments`).
 
 **Upgrading to the release with expired releases kept (0.15.0):** expiry now
 ends a link without deleting the files. No data is migrated, and keys and links
@@ -894,10 +951,18 @@ sudo tar -C "$(dirname "$DATA")" --numeric-owner -czf ../agent-fileserver-backup
 docker compose start api
 ```
 
-Keep backups private (they contain key hashes, policies and visit records); never
-commit them. A restore brings back the visit records of that time; entries older
+Keep backups private (they contain key hashes, policies, visit records and
+visitors' comments, names and screenshots); never commit them. A restore brings back the visit records of that time; entries older
 than 90 days are removed again. It also brings back the front page, favicon and
-list of admin keys of that time.
+list of admin keys of that time, and the comments of that time.
+
+Releases with comments on keep a commented copy under hidden `.views`
+directories, mostly as hard links. `tar` as above and `cp -a` keep both. A tool
+that does not keep hard links (`rsync -a` without `-H`) stores the linked files
+twice. A copy without the hidden directories leaves commented releases without
+their commented copy: they stay listed, but their pages answer 404 until
+`set_comments` with `enabled: true` rebuilds it. `release_info` says so in
+`comments_status`, and the service logs `damaged commented copy` at start.
 
 The `geoip` volume need not be backed up: the updater downloads the database
 again.
@@ -938,7 +1003,7 @@ web server that skips the policy check, or protected releases would become
 public.
 
 To move an existing installation, copy the data directory with ownership
-preserved (`sudo rsync -a`) or re-own it to UID 10001 afterwards. To set up
+preserved (`sudo rsync -aH`) or re-own it to UID 10001 afterwards. To set up
 another person, install fresh and create independent keys instead of copying.
 
 ## Damaged records
@@ -966,6 +1031,12 @@ ownership or mode, or written by a newer version), it is left alone, nothing is 
 for that release and `list_visits` answers `could not read visit records`. Check
 `docker compose logs api` and that the files belong to UID 10001 with mode `0600`. Visitors are
 not affected.
+
+**Comments.** A damaged file in `data/comments/` is left in place. Visitors and
+`list_comments` get `could not read comments` for that release, its pages keep
+working and `docker compose logs api` shows `damaged comment file left in place`
+at start. Restore that release's `TOKEN.json` from a backup, or move it aside to
+start with no comments.
 
 **Domain settings.** `server_info` shows `"status": "damaged"`, both addresses
 answer 404, changes are refused and `docker compose logs api` shows

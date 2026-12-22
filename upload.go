@@ -58,10 +58,11 @@ type beginUploadRequest struct {
 	Token          *string `json:"token,omitempty"`
 	ExpiresInDays  *int    `json:"expires_in_days,omitempty"`
 	AfterExpiry    *string `json:"after_expiry,omitempty"`
+	Comments       *bool   `json:"comments,omitempty"`
 }
 
 func (r beginUploadRequest) options() publishOptions {
-	return publishOptions{Label: r.Label, SPA: r.SPA, Password: r.Password, Token: r.Token, ExpiresInDays: r.ExpiresInDays, AfterExpiry: r.AfterExpiry}
+	return publishOptions{Label: r.Label, SPA: r.SPA, Password: r.Password, Token: r.Token, ExpiresInDays: r.ExpiresInDays, AfterExpiry: r.AfterExpiry, Comments: r.Comments}
 }
 
 // checkBeginUpload checks everything about the arguments alone. The MCP tool

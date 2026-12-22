@@ -1,20 +1,26 @@
 #!/usr/bin/env python3
-"""Roll a key registry with an admin key back to released versions (#109).
+"""Roll data back to released versions: a key registry with an admin key (#109)
+and a release that takes visitor comments (#113), with retries of a publish
+across v0.15.0 in both directions.
 
 Run: make rollback-test, or
-python3 tests/registry_rollback.py OLD_V0_12_0 OLD_V0_13_0
+python3 tests/registry_rollback.py OLD_V0_12_0 OLD_V0_13_0 OLD_V0_15_0
 The arguments are binaries built from those tags, outside the repository; without
-arguments, FSERVER_TEST_V0_12_0 and FSERVER_TEST_V0_13_0 name them.
+arguments, FSERVER_TEST_V0_12_0, FSERVER_TEST_V0_13_0 and FSERVER_TEST_V0_15_0
+name them.
 FSERVER_TEST_NEW names the new binary; unset, it is built from this checkout.
 Everything happens in a temporary data directory, over private Unix sockets; no
 Docker and no installed service. Keys are only in 0600 files and pipes, never in
-arguments or output.
+arguments or output. Request bodies reach curl on its standard input.
 """
 
+import base64
+import contextlib
 import json
 import os
 from pathlib import Path
 import re
+import secrets
 import subprocess
 import sys
 import tempfile
@@ -22,6 +28,9 @@ import time
 
 ROOT = Path(__file__).resolve().parent.parent
 TAGS = ("v0.12.0", "v0.13.0")
+COMMENTS_TAG = "v0.15.0"  # the last release without visitor comments
+PAGE = "<!doctype html><title>Rollback fixture</title><p>Comment on me.</p>"
+TAG = '<script src="/_fserver-comments.js" defer></script>'
 KEY = re.compile(r"[A-Za-z0-9_-]{43}\Z")
 
 
@@ -55,9 +64,9 @@ class Data:
     def rows(self, binary):
         return {row["label"]: row for row in json.loads(self.run(binary, "list"))}
 
-    def served(self, binary, expected):
-        """Start the service of this binary and ask it who each key is. expected
-        maps a label to None (refused) or the level, None in old versions."""
+    @contextlib.contextmanager
+    def running(self, binary):
+        """The service of this binary, answering on the yielded socket."""
         socket = self.work / "api.sock"
         with tempfile.TemporaryFile() as log:
             service = subprocess.Popen([binary, "serve", "--socket", str(socket)], env=self.env,
@@ -68,30 +77,53 @@ class Data:
                                      capture_output=True, timeout=10).returncode != 0:
                     check(service.poll() is None and time.monotonic() < deadline, "the service did not start")
                     time.sleep(0.1)
-                return {label: self.who(socket, label) for label in expected}
+                yield socket
             finally:
                 service.terminate()
                 service.wait(timeout=30)
 
-    def who(self, socket, label):
-        headers = self.work / "headers"
-        headers.unlink(missing_ok=True)
-        with os.fdopen(os.open(headers, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as out:
-            out.write("Authorization: Bearer " + self.keys[label] + "\nContent-Type: application/json\n"
-                      "Accept: application/json, text/event-stream\nMCP-Protocol-Version: 2025-06-18\n")
-        message = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
-                              "params": {"name": "server_info", "arguments": {}}})
+    def served(self, binary, expected):
+        """Start the service of this binary and ask it who each key is. expected
+        maps a label to None (refused) or the level, None in old versions."""
+        with self.running(binary) as socket:
+            return {label: self.who(socket, label) for label in expected}
+
+    def request(self, socket, path, headers, data=None):
+        """One request to the service: status, response headers and body."""
+        sent, received = self.work / "headers", self.work / "response-headers"
+        sent.unlink(missing_ok=True)
+        with os.fdopen(os.open(sent, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as out:
+            out.write("".join(name + ": " + value + "\n" for name, value in headers.items()))
         result = subprocess.run(["curl", "-q", "--silent", "--max-time", "20", "--unix-socket", str(socket),
-                                 "--header", "@" + str(headers), "--data-binary", message,
-                                 "--write-out", "\n%{http_code}", "http://localhost/mcp"],
-                                capture_output=True, text=True, timeout=30)
-        headers.unlink()
+                                 "--header", "@" + str(sent), "--dump-header", str(received),
+                                 *(["--data-binary", "@-"] if data is not None else []),
+                                 "--write-out", "\n%{http_code}", "http://localhost" + path],
+                                input=data, capture_output=True, text=True, timeout=30)
+        sent.unlink()
         check(result.returncode == 0, "request to the service failed")
         body, _, status = result.stdout.rpartition("\n")
+        answered = {name.lower(): value for name, _, value in
+                    (line.partition(": ") for line in received.read_text().splitlines()) if value}
+        received.unlink()
+        return status, answered, body
+
+    def tool(self, socket, label, name, arguments):
+        status, _, body = self.request(socket, "/mcp", {
+            "Authorization": "Bearer " + self.keys[label], "Content-Type": "application/json",
+            "Accept": "application/json, text/event-stream", "MCP-Protocol-Version": "2025-06-18"},
+            json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                        "params": {"name": name, "arguments": arguments}}))
         if status == "401":
             return None
-        check(status == "200", "server_info failed")
-        info = json.loads(json.loads(body)["result"]["content"][0]["text"])
+        check(status == "200", name + " failed")
+        result = json.loads(body)["result"]
+        check(not result.get("isError"), name + " was refused")
+        return json.loads(result["content"][0]["text"])
+
+    def who(self, socket, label):
+        info = self.tool(socket, label, "server_info", {})
+        if info is None:
+            return None
         check(info["agent"] == label, "another identity answered")
         return info.get("level", "none")
 
@@ -131,10 +163,86 @@ def roll_back(new, old, tag, work):
     print("PASS %s: reads the registry, creates and revokes; levels and revocations survive the return" % tag)
 
 
+def roll_back_comments(new, old, work):
+    data = Data(work)
+    data.create(new, "user", "owner")
+    password = secrets.token_urlsafe(18)
+    viewer = {"Authorization": "Basic " + base64.b64encode(("viewer:" + password).encode()).decode()}
+    stored = work / "data" / "comments"
+
+    def snapshot():
+        return {str(path.relative_to(stored)): (path.stat().st_mode, path.read_bytes() if path.is_file() else None)
+                for path in [stored, *stored.rglob("*")]}
+
+    def page(socket, token):
+        """What Caddy would serve: the file below the content root the service names."""
+        status, headers, _ = data.request(socket, "/_internal/authorize",
+                                          {**viewer, "X-Forwarded-Uri": "/" + token + "/index.html"})
+        check(status == "204", "a visitor with the password was refused")
+        root = headers["x-fserver-content-root"]
+        return (work / "data" / "public" / root / token / "index.html").read_text()
+
+    def comments(socket, token):
+        status, _, body = data.request(socket, "/" + token + "/_fserver-comments", viewer)
+        check(status == "200", "the comments were not served")
+        return json.loads(body)["comments"]
+
+    with data.running(new) as socket:
+        token = data.tool(socket, "user", "publish_files", {
+            "idempotency_key": secrets.token_urlsafe(24), "password": password, "comments": True,
+            "files": [{"path": "index.html", "text": PAGE}]})["token"]
+        status, _, _ = data.request(socket, "/" + token + "/_fserver-comments",
+                                    {**viewer, "Content-Type": "application/json", "X-Fserver-Comment": "1"},
+                                    json.dumps({"id": secrets.token_urlsafe(16), "name": "Visitor",
+                                                "text": "Kept across a rollback.", "page": "index.html"}))
+        check(status == "201", "a comment was refused")
+        written = comments(socket, token)
+        check(page(socket, token) == PAGE + TAG, "the new release does not serve the commented page")
+    before = snapshot()
+
+    with data.running(old) as socket:
+        check(page(socket, token) == PAGE, COMMENTS_TAG + " does not serve the original page")
+        info = data.tool(socket, "user", "release_info", {"token": token})
+        listed = data.tool(socket, "user", "list_releases", {})
+        check(info.get("protected") is True and "comments_status" not in info and not listed.get("incomplete")
+              and [item["token"] for item in listed["releases"]] == [token],
+              COMMENTS_TAG + " cannot read a release that takes comments")
+    check(snapshot() == before, COMMENTS_TAG + " changed the stored comments")
+
+    with data.running(new) as socket:
+        check(page(socket, token) == PAGE + TAG and comments(socket, token) == written,
+              "the comments did not return after the upgrade")
+    check(snapshot() == before, "the upgrade changed the stored comments")
+    print("PASS %s: serves the original pages and leaves the comments alone; they return with this version"
+          % COMMENTS_TAG)
+
+
+def retry_across(new, old, work):
+    """A publish repeated on the other version answers from its record. Neither
+    call names comments, so this version turns them on and the older knows none."""
+    data = Data(work)
+    data.create(new, "user", "owner")
+    tokens = []
+    for first, second in ((old, new), (new, old)):
+        arguments = {"idempotency_key": secrets.token_urlsafe(24), "password": secrets.token_urlsafe(18),
+                     "files": [{"path": "index.html", "text": PAGE}]}
+        with data.running(first) as socket:
+            token = data.tool(socket, "user", "publish_files", arguments)["token"]
+        with data.running(second) as socket:
+            check(data.tool(socket, "user", "publish_files", arguments)["token"] == token,
+                  "a repeated publish made another release")
+            tokens.append(token)
+            listed = data.tool(socket, "user", "list_releases", {})
+            check(sorted(item["token"] for item in listed["releases"]) == sorted(tokens),
+                  "a repeated publish left another number of releases")
+    print("PASS %s: a publish repeated on the other version answers with the same release, both ways" % COMMENTS_TAG)
+
+
 def main():
-    old = sys.argv[1:] or [os.environ.get("FSERVER_TEST_" + tag.upper().replace(".", "_"), "") for tag in TAGS]
-    check(len(old) == len(TAGS) and all(os.path.isfile(path) and os.access(path, os.X_OK) for path in old),
-          "give the v0.12.0 and v0.13.0 binaries (see the module docstring)")
+    tags = (*TAGS, COMMENTS_TAG)
+    old = sys.argv[1:] or [os.environ.get("FSERVER_TEST_" + tag.upper().replace(".", "_"), "") for tag in tags]
+    check(len(old) == len(tags) and all(os.path.isfile(path) and os.access(path, os.X_OK) for path in old),
+          "give the v0.12.0, v0.13.0 and v0.15.0 binaries (see the module docstring)")
     old = [os.path.abspath(path) for path in old]
     with tempfile.TemporaryDirectory(prefix="fs-rollback-") as folder:
         work = Path(folder)
@@ -146,6 +254,10 @@ def main():
         for index, (tag, binary) in enumerate(zip(TAGS, old)):
             (work / str(index)).mkdir()
             roll_back(os.path.abspath(new), binary, tag, work / str(index))
+        (work / "comments").mkdir()
+        roll_back_comments(os.path.abspath(new), old[-1], work / "comments")
+        (work / "retry").mkdir()
+        retry_across(os.path.abspath(new), old[-1], work / "retry")
 
 
 if __name__ == "__main__":

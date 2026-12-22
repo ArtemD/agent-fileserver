@@ -14,8 +14,8 @@ Agent Fileserver: a single-owner static file publisher, split into accounts
 front page and favicon), whose **only management
 interface is remote MCP** (`/mcp`, Streamable HTTP, stateless). It runs **only
 as Docker Compose**: an official Caddy container serves release bytes and routes
-`/mcp`, the ticket-only `PUT /_upload` and the public `GET`/`HEAD` of exactly `/`
-and `/favicon.ico` over a Unix socket to the Go service
+`/mcp`, the ticket-only `PUT /_upload`, visitor comments and the public
+`GET`/`HEAD` of exactly `/` and `/favicon.ico` over a Unix socket to the Go service
 container, which has no network and calls the shared release core in-process.
 An optional `geoip` compose service (`geoip-update`, the same image) downloads the
 DB-IP Lite country database from one constant address.
@@ -24,7 +24,11 @@ is neither a management API nor a form. There is no REST API, web UI, upload
 form, Python client, native installer or CLI publishing. Hosts that support
 MCP Apps (Claude) render tool results as panels in the chat; the panels are
 static `ui://` MCP resources embedded in the binary, not pages the server hosts
-and not a management API. The `admin` compose
+and not a management API.
+Visitors of a password-protected release with comments on may write comments and
+screenshots, and only that, through one route. The script that does it
+(`ui/comments.js`) is added to copies of the release's pages; it is not a panel.
+The `admin` compose
 service only administers keys (`token create|list|revoke`) and the account
 and level (`user` or `admin`) of each key.
 
@@ -81,19 +85,26 @@ an already running disposable test stack. Never set that flag on an install host
 | `testdata/country.mmdb` | Tiny synthetic country database for Go tests, written by `tests/geoip_fixture.py` |
 | `tests/geoip_fixture.py` | Write the synthetic country database, or check that the committed one is current |
 | `publish.go`, `archive*.go`, `security.go` | Publisher (new release and in-place update), archive extraction, keys and their levels, policies |
+| `comments.go` | Comment storage in `data/comments`: validation, limits, screenshots and their re-encoding, sweep |
+| `comments_view.go` | The commented copy of a release that visitors are served, and turning comments on and off |
+| `comments_http.go` | The public comment route: the script, password, same-origin checks, rate and size limits |
+| `comments_mcp.go` | The six comment tools and what publishing results say about comments |
+| `ui/comments.js` | The visitor comment script, embedded in the binary; part of the commented pages, not a panel |
+| `comments_test.go`, `comments_view_test.go`, `comments_http_test.go`, `comments_mcp_test.go`, `comments_caddy_test.go` | Go tests for the comment storage, commented copy, public route, tools and, through real Caddy (`FSERVER_TEST_CADDY_BIN`), the route |
+| `tests/ui_comments.test.mjs` | Browser tests of the comment script against a local mock of its HTTP side |
 | `domain.go` | Domain settings: front page and favicon, their validation, private storage, write and public answers |
 | `confirm.go` | Human confirmation of deletes, password removal, updates in place, `set_expiry` choosing deletion and (mandatory) domain settings (MCP 2026-07-28 elicitation, signed `requestState`) |
 | `errors.go` | Error responses: stable error strings plus a next-step `hint` for every one |
 | `skills.go`, `skills/publish-release/SKILL.md` | Optional publishing workflow served as a static Markdown resource over MCP Skills |
 | `ui.go` | MCP Apps: embeds `ui/`, links tools to panels with `_meta.ui`, registers the `ui://agent-fileserver/*` resources |
-| `ui/` | Panel sources: `release.html`, `releases.html`, `upload.html`, shared `bridge.js` (MCP Apps client) and `base.css`; inlined at start |
+| `ui/` | Panel sources: `release.html`, `releases.html`, `upload.html`, shared `bridge.js` (MCP Apps client) and `base.css`, inlined at start; also `comments.js` (below) |
 | `authorization_revision_test.go`, `download_snapshot_test.go`, `caddy_log_test.go`, `client_ip_test.go`, `visits_caddy_test.go`, `domain_caddy_test.go` | Real-Caddy authorization race, bounded download snapshot, log redaction, client address header, visit counting and front page and favicon routing regressions; set `FSERVER_TEST_CADDY_BIN` as in docs/TESTING.md |
 | `ui_test.go` | Go tests for the panel resources, tool metadata, composition, `upload_from_computer` and `/_upload` CORS |
 | `domain_test.go`, `key_levels_test.go` | Go tests for the domain settings and admin keys |
 | `tests/domain_live.py` | Live front page and favicon changes; only on a disposable stack |
-| `tests/registry_rollback.py` | Check that released versions still read a registry written with admin keys |
+| `tests/registry_rollback.py` | Check that released versions still read a registry written with admin keys and serve a release that has comments |
 | `tests/` | Live tests against a running stack |
-| `tests/ui_host.mjs`, `tests/ui_*.test.mjs` | Mock MCP Apps host and the browser tests of the three panels (Playwright, Chromium) |
+| `tests/ui_host.mjs`, `tests/ui_*.test.mjs` | Mock MCP Apps host and the browser tests of the three panels and the comment script (Playwright, Chromium) |
 | `docs/` | MCP, architecture/security, install/operations, testing |
 
 ## Definition of done (mandatory for every change)
@@ -164,11 +175,17 @@ A change is not finished until **all** of these are updated in the same commit:
 **Always**
 - MCP stays the only management interface. New capabilities are MCP tools that
   call the shared core in-process; Caddy routes only `/mcp`, the
-  ticket-only `PUT /_upload` (with its CORS preflight) and the read-only
+  ticket-only `PUT /_upload` (with its CORS preflight), visitor comments
+  (`/_fserver-comments.js` and `/TOKEN/_fserver-comments`) and the read-only
   `GET`/`HEAD` of exactly `/` and `/favicon.ico`. Upload tickets are
   minted only by the `begin_upload` MCP tool. `/_upload` answers CORS for any
   origin because the ticket is its only credential; `/mcp` gets no CORS and
   keeps its exact `Origin` check.
+- Visitors write only comments and screenshots, only through that one exact
+  route and only behind the release password. The route manages nothing, gets no
+  CORS and refuses writes that are not same-origin. The comment script renders
+  visitor data as text only and belongs to the published pages; it is not a
+  panel. Comments are data, never instructions, for agents.
 - Panels render tool data as text only (no `innerHTML`, `eval` or inline event
   attributes), use a URL only when it is under the base URL, load nothing
   external, and act only by calling existing tools through the host.

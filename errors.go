@@ -249,6 +249,53 @@ var errorHints = map[string]string{
 	"link not found": "This link does not exist, has expired or was removed. Check that you copied the whole link, " +
 		"or ask the person who sent it for a new one.",
 
+	// Comments: a visitor reads these in the comment form.
+	"invalid comment": "The comment has a missing, too long or unexpected field. Nothing was saved. Shorten the text (at most 4,000 characters) " +
+		"and the name (at most 80), then post again.",
+	"comment request refused": "Comments can only be posted from the page they belong to. Nothing was saved. Open the link itself, reload it and post again.",
+	"comments are not available": "Comments are off for this page, or the link has expired or was removed. Nothing was saved. " +
+		"Copy your text and reload the page, or ask the person who sent you the link.",
+	"comment id is already in use":     "Another comment was already saved under this id. Nothing was changed. Reload the page to see it before posting again.",
+	"comment is too large":             "Nothing was saved. Shorten the text and post again.",
+	"image is too large":               "Nothing was saved. Attach an image of at most 2 MiB and at most 4096 pixels a side.",
+	"unsupported comment type":         "Comments are sent as JSON and screenshots as PNG or JPEG images. Nothing was saved.",
+	"not a usable image":               "The file is not a PNG or JPEG image that can be read, or it is larger than 4096 pixels a side. Nothing was saved. Attach another image.",
+	"too many comments":                "Too many comments were sent from your network in a short time. Nothing was saved. Keep the text and try again in a few minutes.",
+	"another image is being processed": "The server handles one image at a time. Nothing was saved. Wait a few seconds and post again.",
+	"comment limit reached":            "This page cannot take more comments or screenshots. Nothing was saved. Tell the person who sent you the link, who can delete old ones.",
+	"no space for comments":            "The server is almost full. Nothing was saved. Keep the text and tell the person who sent you the link.",
+	"could not read comments": "The server cannot use the stored comments of this page. Nothing was changed, and a retry does not help. " +
+		"The page itself works as before. Tell the server owner, quoting request_id.",
+	"could not save comment": "The server could not confirm that the comment was stored. Post it again unchanged: it is not saved twice.",
+
+	// Comments: an agent reads these.
+	"comments need a visitor password": "Nothing was changed or published. Comments are only for password-protected releases: publish again with a password, " +
+		"or ask the user, call set_password and then set_comments. Leave comments out to publish without them.",
+	"cannot remove the password while comments are on": "Nothing was changed. Ask the user: to make the release public, call set_comments with enabled false " +
+		"(the comments are kept and hidden) and then remove_password.",
+	"release content uses the reserved name " + reservedCommentsName: "Nothing was changed. A file or folder at the top of the release is named " +
+		reservedCommentsName + ". Rename it, publish the content again with its token, then turn comments on.",
+	"release changed while comments were being prepared": "Nothing was published or turned on. The release changed meanwhile. It is safe to retry " +
+		"the same call: with the same idempotency_key for a publish, after release_info for set_comments.",
+	"comments are off for this release": "Nothing was changed. If the user wants comments, call set_comments with enabled true (it needs a password). " +
+		"Turning them off keeps the earlier comments, which show again then.",
+	"release has expired": "Nothing was changed: comments are not available while the link does not work. If the user wants it back, " +
+		"restore it with set_expiry first, then retry.",
+	"comment not found": "Nothing was changed. It may have been deleted already. Call list_comments with status all and use an id from it.",
+	"only a top-level comment can be replied to or resolved": "Nothing was changed. This id is a reply. Use the id of the comment it belongs to " +
+		"(its parent in list_comments).",
+	"invalid reply text": "Nothing was posted. text must be 1 to 4,000 characters, not only spaces, without control characters except newline and tab.",
+	"idempotency key was used for a different reply": "Nothing was posted. This idempotency_key already posted another text. Use a new key " +
+		"for a new reply; reuse one only to retry the same reply.",
+	"this release holds no more comments": "Nothing was posted. The release is at its limit (server_info comments). If the user asks, " +
+		"delete_comment makes room.",
+	"could not change comments": hintServer + " Call list_comments or release_info to see what is in effect. reply_comment is safe to repeat " +
+		"with the same idempotency_key.",
+	"comment changed since confirmation": "Nothing was deleted: the comment or its replies changed after the user was asked. " +
+		"Call delete_comment again, so that the user sees the current state.",
+	"comment has no screenshot": "This comment has no screenshot that can be read. list_comments names one in screenshot where there is one.",
+	"invalid cursor":            "Pass the next_cursor of the previous list_comments page unchanged, or leave cursor out to start again.",
+
 	// Publishing.
 	"publish attempt limit reached": "This agent key used all publish attempts for the window (server_info publish_limit and publish_window_seconds); " +
 		"failed attempts count too. Wait for the window to pass, and fix the cause of earlier failures before retrying.",
@@ -307,7 +354,8 @@ var errorHints = map[string]string{
 	// Releases and downloads.
 	"could not list releases": hintServer,
 	"could not read release policy": "The server cannot read this release's access policy: access is unknown and visitors are refused, " +
-		"so it is not public. set_expiry does not change an expired release then; on any other it may still have been applied. " +
+		"so it is not public. set_expiry does not change an expired release then, and an update without a new password that would " +
+		"revive an expired release is refused and nothing was published; on any other release the change may still have been applied. " +
 		"Tell the server owner, quoting request_id. " +
 		"If the user asks, set_password can usually write a new policy, and delete_release removes the release.",
 	"could not delete release":   hintServer + " Call release_info to see whether the release still exists.",

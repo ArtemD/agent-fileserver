@@ -143,6 +143,8 @@ class DocumentationTests(unittest.TestCase):
         for name, old, new in (("compose.yaml", "FSERVER_RECORD_VISITS:-true", "FSERVER_RECORD_VISITS:-True"),
                                (".env.example", "# FSERVER_RECORD_VISITS=true\n", ""),
                                ("compose.yaml", "FSERVER_COUNTRY_SOURCE:-header", "FSERVER_COUNTRY_SOURCE:-dbip"),
+                               ("compose.yaml", "FSERVER_COMMENTS:-true", "FSERVER_COMMENTS:-false"),
+                               (".env.example", "# FSERVER_COMMENTS=true\n", ""),
                                ("compose.yaml", "FSERVER_AFTER_EXPIRY:-keep", "FSERVER_AFTER_EXPIRY:-delete"),
                                (".env.example", "# FSERVER_AFTER_EXPIRY=keep\n", ""),
                                (".env.example", "# FSERVER_COUNTRY_SOURCE=header\n", "")):

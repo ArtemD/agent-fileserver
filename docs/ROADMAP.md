@@ -16,6 +16,7 @@ confirm a fix on macOS.
 | M2 · Local verification | Share developer and CI commands and report results per criterion | [#76](https://github.com/ArtemD/agent-fileserver/issues/76) |
 | M3 · Reviewed delivery | Require a current PR, independent review record and passing checks | [#78](https://github.com/ArtemD/agent-fileserver/issues/78) |
 | M4 · Product direction | Record product goals and preview release notes before changing them | [#79](https://github.com/ArtemD/agent-fileserver/issues/79) |
+| M5 · Visitor comments | Password-protected pages take pinned comments, replies and screenshots; agents read and answer them | [#113](https://github.com/ArtemD/agent-fileserver/issues/113) |
 
 ## Ideas
 

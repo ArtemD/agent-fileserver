@@ -66,6 +66,28 @@ route {
 		}
 	}
 
+	# Visitor comments: the script, and behind the release password the list,
+	# new comments and screenshots. The service checks the path, the password
+	# and every write itself. Before the read-only rules, because it takes POST.
+	@comments path_regexp comments "^/(_fserver-comments\.js|[A-Za-z0-9_-]{22}/_fserver-comments(/.*)?)$"
+	handle @comments {
+		request_body {
+			max_size 2100KiB
+		}
+		reverse_proxy unix//run/agent-fileserver-api/http.sock {
+			# Only the viewer password reaches the service. X-Fserver-Comment,
+			# which proves a write comes from our script, must pass.
+			header_up -Cookie
+			header_up -X-Auth-Token
+			header_up -X-Fserver-Cache-Control
+			header_up -X-Fserver-Content-Root
+			header_up X-Fserver-Client-IP {client_ip}
+			transport http {
+				response_header_timeout 30s
+			}
+		}
+	}
+
 	# No internal authorization, policy, credential, or filesystem paths.
 	@private path /_api /_api/* /_internal /_internal/* /credentials /credentials/* /policies /policies/* /staging /staging/* /manifests /manifests/* /incoming /incoming/* /api-state /api-state/* /trash /trash/*
 	respond @private "Not Found" 404

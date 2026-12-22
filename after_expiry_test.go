@@ -692,19 +692,29 @@ func TestSetExpiryConcurrently(t *testing.T) {
 func TestConfirmationEndsWhenTheReleaseExpires(t *testing.T) {
 	f := defaultAPI(t, "")
 	v := publishText(t, f, nil)
-	soon := time.Now().Add(300 * time.Millisecond)
-	m, err := f.a.s.setExpiry(v.Token, &soon)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, snapshot, failure := f.a.s.confirmationTarget(v.Token, defaultAccount)
-	if failure != "" || m.expired(time.Now()) {
-		t.Skip("too slow to see the release before it expired")
-	}
-	time.Sleep(time.Until(soon) + 10*time.Millisecond)
-	later := time.Now().Add(time.Hour)
-	if _, err = f.a.s.setExpiryConfirmed(v.Token, &later, nil, &snapshot); !errors.Is(err, errConfirmationChanged) {
-		t.Fatal(err)
+	// A slow machine may not see the release before it expired: try again with
+	// a longer window.
+	for window := 300 * time.Millisecond; ; window *= 2 {
+		soon := time.Now().Add(window)
+		if _, err := f.a.s.setExpiry(v.Token, &soon); err != nil {
+			t.Fatal(err)
+		}
+		m, snapshot, failure := f.a.s.confirmationTarget(v.Token, defaultAccount)
+		if failure != "" {
+			t.Fatal(failure)
+		}
+		if m.expired(time.Now()) || !time.Now().Before(soon) {
+			if window >= 2*time.Second {
+				t.Fatal("never saw the release before it expired")
+			}
+			continue
+		}
+		time.Sleep(time.Until(soon) + 10*time.Millisecond)
+		later := time.Now().Add(time.Hour)
+		if _, err := f.a.s.setExpiryConfirmed(v.Token, &later, nil, &snapshot); !errors.Is(err, errConfirmationChanged) {
+			t.Fatal(err)
+		}
+		return
 	}
 }
 
