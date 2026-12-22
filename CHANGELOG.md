@@ -10,6 +10,13 @@ Each release on GitHub also lists every commit and the issues it closed.
 
 ## [Unreleased]
 
+### Changed
+
+- Delivery checks treat all product code, the panels and the skill as sensitive,
+  and check both Compose modes, every Caddyfile and one Caddy version. A newer
+  commit on `main` no longer replaces the pending checks of an older one.
+  [#83](https://github.com/ArtemD/agent-fileserver/issues/83)
+
 ## [0.10.1] - 2026-12-22
 
 ### Added
