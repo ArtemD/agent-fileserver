@@ -10,6 +10,8 @@ Each release on GitHub also lists every commit and the issues it closed.
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-22
+
 ### Added
 
 - `Operators:` admin keys (`token create --level admin`, account `owner` only)
@@ -482,7 +484,8 @@ Each release on GitHub also lists every commit and the issues it closed.
   passwords, per-agent keys administered from the host, and hardened
   containers.
 
-[Unreleased]: https://github.com/ArtemD/agent-fileserver/compare/v0.13.0...HEAD
+[Unreleased]: https://github.com/ArtemD/agent-fileserver/compare/v0.14.0...HEAD
+[0.14.0]: https://github.com/ArtemD/agent-fileserver/compare/v0.13.0...v0.14.0
 [0.13.0]: https://github.com/ArtemD/agent-fileserver/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/ArtemD/agent-fileserver/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/ArtemD/agent-fileserver/compare/v0.10.2...v0.11.0
