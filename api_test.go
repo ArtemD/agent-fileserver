@@ -487,7 +487,7 @@ func TestAPIInternalAuthorizeIgnoresVisitorQuery(t *testing.T) {
 		if w.Header().Get("X-Fserver-Cache-Control") != "public, no-cache" {
 			t.Fatal(q, w.Header())
 		}
-		if token, ok := authorizedURIToken("/" + public.Token + "/index.html" + q); !ok || token != public.Token {
+		if token, _, _, ok := authorizedURIToken("/" + public.Token + "/index.html" + q); !ok || token != public.Token {
 			t.Fatalf("query %q changed the authorized token", q)
 		}
 		w = check(q, "/"+protected.Token+"/index.html", "", "")
@@ -746,7 +746,7 @@ func TestAPIAuthorizeLiteralPercentNamesAndSingleDecode(t *testing.T) {
 		w := httptest.NewRecorder()
 		f.a.ServeHTTP(w, r)
 		assertAPIStatus(t, w, 204)
-		token, ok := authorizedURIToken(uri)
+		token, _, _, ok := authorizedURIToken(uri)
 		if !ok || token != v.Token {
 			t.Fatal("wrong once-decoded token")
 		}

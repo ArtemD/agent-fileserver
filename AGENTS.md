@@ -70,13 +70,14 @@ an already running disposable test stack. Never set that flag on an install host
 | `mcp.go` | MCP tools; the only management surface |
 | `api.go` | Auth, rate limits, in-process release core, Caddy `forward_auth` endpoint (also refuses expired releases), expiry sweeper |
 | `recovery.go` | Data directory lock of `serve` and removal of crash leftovers at start, by exact name and type |
+| `visits.go` | Visit records: what counts as a visit or a bot, reduced browser, system, country and referrer values, the one worker that owns `data/visits` |
 | `publish.go`, `archive*.go`, `security.go` | Publisher (new release and in-place update), archive extraction, keys, policies |
 | `confirm.go` | Human confirmation of deletes, password removal and updates in place (MCP 2026-07-28 elicitation, signed `requestState`) |
 | `errors.go` | Error responses: stable error strings plus a next-step `hint` for every one |
 | `skills.go`, `skills/publish-release/SKILL.md` | Optional publishing workflow served as a static Markdown resource over MCP Skills |
 | `ui.go` | MCP Apps: embeds `ui/`, links tools to panels with `_meta.ui`, registers the `ui://agent-fileserver/*` resources |
 | `ui/` | Panel sources: `release.html`, `releases.html`, `upload.html`, shared `bridge.js` (MCP Apps client) and `base.css`; inlined at start |
-| `authorization_revision_test.go`, `download_snapshot_test.go`, `caddy_log_test.go`, `client_ip_test.go` | Real-Caddy authorization race, bounded download snapshot, log redaction and client address header regressions; set `FSERVER_TEST_CADDY_BIN` as in docs/TESTING.md |
+| `authorization_revision_test.go`, `download_snapshot_test.go`, `caddy_log_test.go`, `client_ip_test.go`, `visits_caddy_test.go` | Real-Caddy authorization race, bounded download snapshot, log redaction, client address header and visit counting regressions; set `FSERVER_TEST_CADDY_BIN` as in docs/TESTING.md |
 | `ui_test.go` | Go tests for the panel resources, tool metadata, composition, `upload_from_computer` and `/_upload` CORS |
 | `tests/` | Live tests against a running stack |
 | `tests/ui_host.mjs`, `tests/ui_*.test.mjs` | Mock MCP Apps host and the browser tests of the three panels (Playwright, Chromium) |

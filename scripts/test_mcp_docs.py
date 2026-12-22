@@ -77,6 +77,17 @@ class DocumentationTests(unittest.TestCase):
                 docs.sync(self.root, self.data)
             path.write_text(original)
 
+    def test_visit_switch_drift(self):
+        for name, old, new in (("compose.yaml", "FSERVER_RECORD_VISITS:-true", "FSERVER_RECORD_VISITS:-True"),
+                               (".env.example", "# FSERVER_RECORD_VISITS=true\n", "")):
+            path = self.root / name
+            original = path.read_text()
+            self.assertIn(old, original)
+            path.write_text(original.replace(old, new))
+            with self.assertRaisesRegex(ValueError, "FSERVER_RECORD_VISITS"):
+                docs.sync(self.root, self.data)
+            path.write_text(original)
+
     def test_bad_markers_prevent_both_writes(self):
         first = self.root / "README.md"
         original = first.read_bytes()

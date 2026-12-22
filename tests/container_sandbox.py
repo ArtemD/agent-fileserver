@@ -1,17 +1,26 @@
 #!/usr/bin/env python3
 """Check the running compose stack's isolation and crash recovery; no secrets
-printed, no public writes. It restarts the api service once.
+printed. It restarts the api service once. With visit recording on it publishes
+one fixture release under a fixture key, to see that its visit survives that
+restart, and deletes both again.
 
 Run from the repository root against your own stack: python3 tests/container_sandbox.py
-Knob: FSERVER_TEST_COMPOSE (shlex-split compose command, default `docker compose`).
+Knobs: FSERVER_TEST_COMPOSE (shlex-split compose command, default `docker compose`),
+FSERVER_TEST_BASE, FSERVER_TEST_RESOLVE and FSERVER_TEST_ADMIN (mcp_fixture.py).
 """
 
 import json
 import os
+from pathlib import Path
 import shlex
 import subprocess
+import tempfile
 import time
 
+from mcp_fixture import MCPFixture
+
+BASE = os.environ.get("FSERVER_TEST_BASE", "http://localhost:8000").rstrip("/")
+RESOLVE = os.environ.get("FSERVER_TEST_RESOLVE")
 COMPOSE = shlex.split(os.environ.get("FSERVER_TEST_COMPOSE", "docker compose"))
 
 
@@ -78,11 +87,41 @@ second = subprocess.run([*COMPOSE, "run", "--rm", "--no-deps", "-T", "admin", "s
                         capture_output=True, text=True, timeout=120)
 assert second.returncode != 0 and "another agent-fileserver service" in second.stderr, "a second service was not refused"
 assert run_in("api", " && ".join(f"test -e {p}" for p in LEFT.split())) == 0, "the refused service removed files"
-subprocess.run([*COMPOSE, "restart", "api"], check=True, capture_output=True)
-deadline = time.monotonic() + 60
-while run_in("api", f"agent-fileserver healthcheck --socket {SOCKET}") != 0:
-    assert time.monotonic() < deadline, "api did not come back after a restart"
-    time.sleep(1)
+
+
+def visits(token):
+    return fixture.tool("list_visits", {"token": token})["total"]["visits"]
+
+
+fixture = MCPFixture(BASE, RESOLVE, prefix="sandbox")
+try:
+    token = None
+    if fixture.tool("server_info", {})["visits"]["recording"]:
+        with tempfile.TemporaryDirectory(prefix="fserver-sandbox-") as work:
+            page = Path(work) / "index.html"
+            page.write_text("<!doctype html><title>Restart fixture</title>")
+            token = fixture.publish(page)["token"]
+        command = ["curl", "-q", "--silent", "--fail", "--max-time", "20", "--output", os.devnull,
+                   "--user-agent", "Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0",
+                   "--header", "Sec-Fetch-Dest: document"]
+        if RESOLVE:
+            command += ["--resolve", RESOLVE]
+        assert subprocess.run([*command, f"{BASE}/{token}/"], capture_output=True).returncode == 0, \
+            "the fixture page could not be opened"
+        deadline = time.monotonic() + 15
+        while visits(token) != 1:
+            assert time.monotonic() < deadline, "the visit was not counted"
+            time.sleep(0.5)
+    subprocess.run([*COMPOSE, "restart", "api"], check=True, capture_output=True)
+    deadline = time.monotonic() + 60
+    while run_in("api", f"agent-fileserver healthcheck --socket {SOCKET}") != 0:
+        assert time.monotonic() < deadline, "api did not come back after a restart"
+        time.sleep(1)
+    if token:
+        assert visits(token) == 1, "the visit did not survive a restart"
+        print("PASS visits: a counted visit survived a restart")
+finally:
+    fixture.close()
 assert run_in("api", " && ".join(f"test ! -e {p}" for p in LEFT.split())) == 0, "leftovers survived a restart"
 assert run_in("api", f"test -f {KEPT} && rm {KEPT}") == 0, "a file the service does not own was removed"
 print("PASS crash recovery: second service refused by the data lock, leftovers removed at restart")

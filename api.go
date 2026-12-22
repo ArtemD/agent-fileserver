@@ -41,6 +41,8 @@ type apiConfig struct {
 	// expires_in_days; 0 means they never expire. The serve command defaults
 	// it to 60 (FSERVER_DEFAULT_EXPIRY_DAYS).
 	DefaultExpiryDays int `json:"default_expiry_days"`
+	// DisableVisits stops recording new visits (FSERVER_RECORD_VISITS=false).
+	DisableVisits bool `json:"-"`
 }
 
 // maxExpiryDays bounds expires_in_days and FSERVER_DEFAULT_EXPIRY_DAYS (about ten years).
@@ -83,6 +85,8 @@ type apiServer struct {
 	mcpHandler        http.Handler
 	mcpAdmission      chan struct{}
 	mcpSmallAdmission chan struct{}
+	visits            *visitLog
+	ownHost           string // the base URL hostname, never a referrer
 	tickets           map[[32]byte]uploadTicket
 	uploadSlot        chan struct{}
 	// persistReplay is writeReplay; tests replace it to fail one write.
@@ -158,6 +162,15 @@ func newAPIServer(s *store, tokens *tokenStore, cfg apiConfig) (*apiServer, erro
 		}
 	}
 	if err := a.cleanup(time.Now()); err != nil {
+		return nil, err
+	}
+	base, err := url.Parse(s.baseURL)
+	if err != nil {
+		return nil, err
+	}
+	a.ownHost = base.Hostname()
+	// serve starts it, once it holds the data directory lock.
+	if a.visits, err = newVisitLog(filepath.Join(s.root, "visits"), s.public, !cfg.DisableVisits, cfg.MinFreeBytes); err != nil {
 		return nil, err
 	}
 	a.mcpAdmission = make(chan struct{}, 1)
@@ -530,6 +543,7 @@ func (a *apiServer) ServeHTTP(out http.ResponseWriter, r *http.Request) {
 		}
 		apiJSON(w, 200, map[string]any{"version": buildVersion, "namespace": a.cfg.Namespace, "agent": identity.Label, "account": identity.Account,
 			"default_expiry_days": a.cfg.DefaultExpiryDays, "disk": disk,
+			"visits": map[string]any{"recording": !a.cfg.DisableVisits, "max_visits": visitMaxStored, "max_days": visitMaxDays},
 			"limits": map[string]any{"max_upload_bytes": mcpLimits.MaxUploadBytes, "max_extract_bytes": mcpLimits.MaxExtractBytes, "max_entries": mcpLimits.MaxEntries, "min_free_bytes": a.cfg.MinFreeBytes, "min_free_inodes": minFreeInodes, "publish_limit": a.cfg.PublishLimit, "publish_window_seconds": 3600, "request_timeout_seconds": 170},
 			"upload": map[string]any{"max_bytes": a.cfg.MaxUploadBytes, "max_extract_bytes": a.cfg.MaxExtractBytes, "max_entries": a.cfg.MaxEntries, "ticket_seconds": int(uploadTicketTTL / time.Second), "max_pending_tickets": uploadMaxPending}})
 		return
@@ -572,7 +586,7 @@ func (a *apiServer) ServeHTTP(out http.ResponseWriter, r *http.Request) {
 	switch suffix {
 	case "":
 		allow = "GET, DELETE"
-	case "download":
+	case "download", "visits":
 		allow = "GET"
 	case "password":
 		allow = "PUT, DELETE"
@@ -614,7 +628,11 @@ func (a *apiServer) ServeHTTP(out http.ResponseWriter, r *http.Request) {
 			apiJSON(w, 200, v)
 		} else {
 			operation = "delete"
-			if _, e = a.s.deleteReleaseConfirmed(token, confirmation); errors.Is(e, errConfirmationChanged) {
+			_, e = a.s.deleteReleaseConfirmed(token, confirmation)
+			// The store lock is free again. A failed deletion may have gone far
+			// enough; the worker keeps the records of a release still there.
+			a.visits.forget(token)
+			if errors.Is(e, errConfirmationChanged) {
 				apiError(w, 409, id, "release changed since confirmation")
 				return
 			} else if e != nil {
@@ -626,6 +644,18 @@ func (a *apiServer) ServeHTTP(out http.ResponseWriter, r *http.Request) {
 	case "download":
 		operation = "download"
 		a.download(w, r, id, m)
+	case "visits":
+		operation = "visits"
+		limit, _ := r.Context().Value(visitLimitKey{}).(int)
+		report, e := a.visits.read(r.Context(), m, limit)
+		switch {
+		case errors.Is(e, context.Canceled) || errors.Is(e, context.DeadlineExceeded):
+			apiError(w, 408, id, "request cancelled or timed out")
+		case e != nil:
+			apiError(w, 500, id, "could not read visit records")
+		default:
+			apiJSON(w, 200, report)
+		}
 	case "password", "password/reset":
 		operation = "password"
 		a.password(w, r, id, m, suffix == "password/reset")
@@ -1365,40 +1395,41 @@ func (a *apiServer) downloadSnapshot(ctx context.Context, token string) (data []
 // filename, not a request to decode twice. A raw "#" is never valid in a request
 // target (RFC 9112 3.2): Caddy answers 400 before forwarding, and this rejects one
 // that slips through (url.ParseRequestURI would keep it in the path or query).
-// An encoded "%23" is an ordinary filename byte.
-func authorizedURIToken(raw string) (string, bool) {
+// An encoded "%23" is an ordinary filename byte. rel is the decoded path below
+// the token, without the slash that slash reports.
+func authorizedURIToken(raw string) (token, rel string, slash, ok bool) {
 	if len(raw) == 0 || len(raw) > 16384 || !strings.HasPrefix(raw, "/") || strings.HasPrefix(raw, "//") || strings.ContainsAny(raw, "\\\r\n\x00#") {
-		return "", false
+		return "", "", false, false
 	}
 	u, e := url.ParseRequestURI(raw)
 	if e != nil || u.IsAbs() || u.Host != "" {
-		return "", false
+		return "", "", false, false
 	}
 	p := u.Path
 	if strings.ContainsAny(p, "\\\x00\r\n") || strings.Contains(p, "//") {
-		return "", false
+		return "", "", false, false
 	}
 	trimmed := strings.TrimSuffix(p, "/")
 	if path.Clean(trimmed) != trimmed {
-		return "", false
+		return "", "", false, false
 	}
 	parts := strings.Split(strings.TrimPrefix(trimmed, "/"), "/")
 	if len(parts) == 0 || !validToken(parts[0]) {
-		return "", false
+		return "", "", false, false
 	}
 	for _, s := range parts {
 		if s == "." || s == ".." || s == "" || strings.HasPrefix(s, ".") {
-			return "", false
+			return "", "", false, false
 		}
 	}
-	return parts[0], true
+	return parts[0], strings.Join(parts[1:], "/"), p != trimmed, true
 }
 func (a *apiServer) authorize(w http.ResponseWriter, r *http.Request, id string) {
 	if r.Method != "GET" && r.Method != "HEAD" {
 		methodError(w, id, "GET, HEAD")
 		return
 	}
-	token, ok := authorizedURIToken(r.Header.Get("X-Forwarded-Uri"))
+	token, rel, slash, ok := authorizedURIToken(r.Header.Get("X-Forwarded-Uri"))
 	if !ok {
 		visitorError(w, 404, id, "link not found")
 		return
@@ -1470,6 +1501,10 @@ func (a *apiServer) authorize(w http.ResponseWriter, r *http.Request, id string)
 		w.Header().Set("X-Fserver-Cache-Control", "public, no-cache")
 	}
 	w.Header().Set("X-Fserver-Content-Root", m.contentRoot())
+	// Only an allowed request is a visit; offer never waits.
+	if visit, ok := newVisitEvent(r.Header, m, rel, slash, a.ownHost, time.Now()); ok {
+		a.visits.offer(visit)
+	}
 	w.WriteHeader(204)
 }
 
@@ -1579,6 +1614,12 @@ const expirySweepInterval = 10 * time.Minute
 // one audit line per deletion, in the same shape as request audit lines. A
 // release with an unreadable manifest is reported and left in place.
 func (a *apiServer) sweepExpired(now time.Time) (int, error) {
+	return a.sweepExpiredUntil(context.Background(), now)
+}
+
+// sweepExpiredUntil starts no further deletion once ctx ends, so that a stop
+// does not wait for all of them.
+func (a *apiServer) sweepExpiredUntil(ctx context.Context, now time.Time) (int, error) {
 	expired, unreadable, err := a.s.expiredReleases(now)
 	if err != nil {
 		auditLine("expire", 500, "", "", "")
@@ -1590,7 +1631,13 @@ func (a *apiServer) sweepExpired(now time.Time) (int, error) {
 	deleted := 0
 	var errs []error
 	for _, token := range expired {
+		if ctx.Err() != nil {
+			break
+		}
 		ok, e := a.s.deleteExpired(token, now)
+		if ok || e != nil {
+			a.visits.forget(token)
+		}
 		switch {
 		case e != nil:
 			auditLine("expire", 500, "", token, "")
@@ -1605,7 +1652,7 @@ func (a *apiServer) sweepExpired(now time.Time) (int, error) {
 
 // runExpirySweeper sweeps at start and then every interval until ctx ends.
 func (a *apiServer) runExpirySweeper(ctx context.Context, interval time.Duration) {
-	_, _ = a.sweepExpired(time.Now())
+	_, _ = a.sweepExpiredUntil(ctx, time.Now())
 	t := time.NewTicker(interval)
 	defer t.Stop()
 	for {
@@ -1613,7 +1660,7 @@ func (a *apiServer) runExpirySweeper(ctx context.Context, interval time.Duration
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			_, _ = a.sweepExpired(time.Now())
+			_, _ = a.sweepExpiredUntil(ctx, time.Now())
 		}
 	}
 }

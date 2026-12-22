@@ -19,7 +19,10 @@ own server over **remote MCP**, and get back a fresh, unguessable URL to share.
   after sending may leave a published release; the panel offers **Try again**.
 - **Panels in Claude:** a release card, a releases dashboard and an upload panel where you drop a file from your own computer ([details](#panels-in-the-chat)).
 - Docker Compose: Caddy serves bytes; a sandboxed Go service (no network) handles MCP on a private Unix socket.
-- No database, analytics, uploaded code execution or directory listing.
+- **Visit counts** for every link: ask when it was last opened and how often. No
+  cookies, tracking scripts or visitor IDs, and the server owner can
+  [turn it off](#see-when-a-link-was-opened).
+- No database, uploaded code execution or directory listing.
 - **Accounts:** give a teammate a key in their own account; they publish and manage their releases and never see or touch yours.
 - MIT licensed.
 
@@ -57,7 +60,8 @@ ssh files.exe.xyz 'git clone https://github.com/ArtemD/agent-fileserver.git && a
 ssh exe.dev share port files 8000 && ssh exe.dev share set-public files
 ```
 
-Releases, policies and key hashes live in `./data`; the access log in `./logs`.
+Releases, policies, key hashes and visit records live in `./data`; the access log
+in `./logs`.
 Details, backups and upgrades: [installation and operations](docs/INSTALL.md).
 
 ## 2. Create an agent key
@@ -166,6 +170,7 @@ Just ask your agent, for example:
 - *"Update the demo page, same link."*
 - *"Keep the proposal online forever."*
 - *"List my fserver releases"*, *"remove the password from the proposal"*, *"delete the old demo"*.
+- *"When was the proposal last opened?"*, *"how many visits did the demo get this week?"*
 
 <!-- BEGIN generated:tools -->
 
@@ -174,6 +179,7 @@ Just ask your agent, for example:
 | `server_info` | Check identity, limits, default expiry and free disk space |
 | `list_releases` | List recent releases with totals and expiry; says when the list is incomplete |
 | `release_info` | Inspect one release |
+| `list_visits` | See when and how often a release was opened |
 | `publish_files` | Publish a few UTF-8 or base64 files |
 | `publish_archive` | Unpack a base64 ZIP, tar or tar.gz on the server |
 | `begin_upload` | Get a one-time ticket and a curl command for a large file or archive |
@@ -233,6 +239,32 @@ Good to know:
   live preview of the site.
 - A very large `list_releases` result (in Claude, over about 150,000
   characters) may not fill the dashboard. The text result still works.
+
+### See when a link was opened
+
+The server records visits to each release, and your agent reads them with
+`list_visits`, for releases of its own account only.
+
+- **Stored per visit:** the time (UTC), the browser and operating system family,
+  the referring domain and, only when Cloudflare sends it, the country.
+- **Not stored:** IP address, name, cookie, visitor ID, screen size, the full
+  browser string or the full referring address. Visits are not linked to each other.
+- **Likely bots** (link previews, scanners, command-line tools) are only counted,
+  separately.
+- **Limits:** the last 1,000 visits of the past 90 days are listed, and the totals
+  keep counting. Deleting or expiring a release deletes its visit records.
+
+The numbers are estimates. A reload counts again, some scanners look like a
+person, and country, browser and referrer are what the visitor's side sent, so
+they can be forged. A visit does not show who opened the link, but the visit
+times of a link you sent to one person can still say something about that person.
+
+Recording is **on by default**. To turn it off, set `FSERVER_RECORD_VISITS=false`
+in `.env` and run the `docker compose ... up` command again. The server's private
+access log is separate: it keeps IP addresses for up to 14 days either way.
+Country needs Cloudflare in front of the server; see
+[installation](docs/INSTALL.md#visit-records). Details:
+[MCP reference](docs/MCP.md#visits).
 
 ### Publish a big file or site
 
@@ -307,6 +339,8 @@ can contain at most 65,534 entries.
   A visitor password protects the whole release, assets included. The browser
   asks for it (username `viewer`); a visitor who cancels, and anyone opening an
   unknown or expired link, gets a short plain page, not an API error.
+- Visits are counted per link and can be turned off
+  ([what is stored](#see-when-a-link-was-opened)).
 - Static output only — build/export elsewhere. No backend, SSR or uploaded commands.
   Files are served by path; query strings (`?utm_source=…`, page state) are ignored.
 - Traversal, links, unsafe names, secrets (`*.env`, `.pem`, `.key`, …), scripts
