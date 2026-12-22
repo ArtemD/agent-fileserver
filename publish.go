@@ -998,6 +998,10 @@ func (s *store) activeManifest(token string) (manifest, error) {
 	if st, err = f.Stat(); err != nil || !st.Mode().IsRegular() {
 		return m, fmt.Errorf("manifest of %s is not a regular file", token)
 	}
+	// os.Root follows links that stay in the directory, despite O_NOFOLLOW.
+	if named, e := dir.Lstat(token + ".json"); e != nil || !os.SameFile(named, st) {
+		return m, fmt.Errorf("manifest of %s is a link or was replaced", token)
+	}
 	if err = json.NewDecoder(f).Decode(&m); err != nil {
 		return m, err
 	}

@@ -83,6 +83,8 @@ func TestListReleasesBesideADamagedManifest(t *testing.T) {
 			// The target is a valid manifest: only the link is refused.
 			return os.Symlink(p+".elsewhere", p)
 		}},
+		// os.Root alone would follow this one: it stays in the directory.
+		{"relative symlink", func(p string) error { return os.Symlink(filepath.Base(p)+".elsewhere", p) }},
 		{"missing", func(string) error { return nil }},
 		// Opening a FIFO must not block every listing.
 		{"FIFO", func(p string) error { return syscall.Mkfifo(p, 0600) }},
