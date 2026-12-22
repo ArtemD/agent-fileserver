@@ -97,6 +97,11 @@ the two record writes fails before and after its rename; records in the format
 of earlier versions still work; and a ticket upload removes expired records
 only under the publisher slot.
 
+`sweep_test.go` covers the expiry sweeper beside a damaged and a missing
+manifest: expired releases are deleted, each unreadable one is reported and
+kept, listing and `migrate-policies` still fail, and an unlistable `public/`
+fails the whole sweep.
+
 `confirm_test.go` covers human confirmation over 2026-07-28 elicitation:
 `delete_release`, `remove_password`, `publish_files` with `token` and
 `begin_upload` with `token` return `input_required` with a form naming the

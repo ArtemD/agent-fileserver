@@ -1000,6 +1000,33 @@ func (s *store) list() ([]manifest, error) {
 	})
 	return result, nil
 }
+
+// expiredReleases is the sweeper's enumeration, under one lock. Unlike list it
+// goes past a release whose manifest cannot be read and returns its token, so
+// one damaged manifest does not keep every other expired release on disk.
+func (s *store) expiredReleases(now time.Time) (expired, unreadable []string, _ error) {
+	unlock, err := s.lock()
+	if err != nil {
+		return nil, nil, err
+	}
+	defer unlock()
+	entries, err := os.ReadDir(s.public)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, entry := range entries {
+		if !validToken(entry.Name()) || !entry.IsDir() {
+			continue
+		}
+		if m, e := s.activeManifest(entry.Name()); e != nil {
+			unreadable = append(unreadable, entry.Name())
+		} else if m.expired(now) {
+			expired = append(expired, m.Token)
+		}
+	}
+	return expired, unreadable, nil
+}
+
 func (s *store) unpublish(token string) (manifest, error) {
 	unlock, err := s.lock()
 	if err != nil {

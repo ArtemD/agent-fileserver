@@ -22,6 +22,9 @@ Each release on GitHub also lists every commit and the issues it closed.
 - A publish that fails before anything is published no longer blocks its
   `idempotency_key`: retry with the same key and bytes
   ([#84](https://github.com/ArtemD/agent-fileserver/issues/84)).
+- One damaged release manifest no longer stops the deletion of other expired
+  releases. The service log names the damaged release
+  ([#85](https://github.com/ArtemD/agent-fileserver/issues/85)).
 
 ## [0.10.1] - 2026-12-22
 

@@ -132,7 +132,10 @@ whether or not the sweeper has run. The sweeper only reclaims space. It runs
 inside the service at start and every 10 minutes, takes the publisher lock and
 re-checks the expiry before it deletes, so a `set_expiry` or update that raced
 it wins. Each deletion writes one `expire` audit line (token and status, no
-agent, no content). Manifests without `expires_at` never expire, so an upgrade
+agent, no content). A manifest it cannot read gets one such line per sweep,
+with the token and a fixed `unreadable manifest` text; the release is left in
+place and the sweep goes on. Listing and `migrate-policies` stay strict.
+Manifests without `expires_at` never expire, so an upgrade
 deletes nothing. Automatic deletion is as permanent as `delete_release`.
 
 Refusals tell the caller what to fix without leaking server state. An `entry`

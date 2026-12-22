@@ -196,7 +196,9 @@ docker compose logs api | grep '"operation":"expire"'
 ```
 
 The line has `operation` `expire`, `status` 200 (or 500 when a deletion failed
-and will be retried), the `release` token and a `request_id`. Changing the
+and will be retried), the `release` token and a `request_id`. A 500 line with
+`"error":"unreadable manifest"` names a release the sweeper skips: repair or
+restore its file in `data/manifests/`. Changing the
 setting affects only releases published afterwards; run
 `docker compose up -d --wait` to apply it.
 

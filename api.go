@@ -1481,26 +1481,27 @@ func (a *apiServer) rememberViewer(key [32]byte) {
 const expirySweepInterval = 10 * time.Minute
 
 // sweepExpired deletes every release whose expires_at has passed and writes
-// one audit line per deletion, in the same shape as request audit lines.
+// one audit line per deletion, in the same shape as request audit lines. A
+// release with an unreadable manifest is reported and left in place.
 func (a *apiServer) sweepExpired(now time.Time) (int, error) {
-	ms, err := a.s.list()
+	expired, unreadable, err := a.s.expiredReleases(now)
 	if err != nil {
-		auditLine("expire", 500, "", "")
+		auditLine("expire", 500, "", "", "")
 		return 0, err
+	}
+	for _, token := range unreadable {
+		auditLine("expire", 500, "", token, "unreadable manifest")
 	}
 	deleted := 0
 	var errs []error
-	for _, m := range ms {
-		if !m.expired(now) {
-			continue
-		}
-		ok, e := a.s.deleteExpired(m.Token, now)
+	for _, token := range expired {
+		ok, e := a.s.deleteExpired(token, now)
 		switch {
 		case e != nil:
-			auditLine("expire", 500, "", m.Token)
+			auditLine("expire", 500, "", token, "")
 			errs = append(errs, e)
 		case ok:
-			auditLine("expire", 200, "", m.Token)
+			auditLine("expire", 200, "", token, "")
 			deleted++
 		}
 	}
@@ -1522,7 +1523,12 @@ func (a *apiServer) runExpirySweeper(ctx context.Context, interval time.Duration
 	}
 }
 
-func auditLine(operation string, status int, agent, release string) {
-	b, _ := json.Marshal(map[string]any{"ambiguous": false, "operation": operation, "status": status, "duration_ms": 0, "agent": agent, "release": release, "request_id": requestID()})
+// auditLine records work the service does on its own. problem is static text.
+func auditLine(operation string, status int, agent, release, problem string) {
+	line := map[string]any{"ambiguous": false, "operation": operation, "status": status, "duration_ms": 0, "agent": agent, "release": release, "request_id": requestID()}
+	if problem != "" {
+		line["error"] = problem
+	}
+	b, _ := json.Marshal(line)
 	_ = json.NewEncoder(os.Stderr).Encode(json.RawMessage(b))
 }

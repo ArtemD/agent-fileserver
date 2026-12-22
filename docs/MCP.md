@@ -239,6 +239,10 @@ Enforcement:
 - A sweeper in the service deletes expired releases at start and every 10
   minutes. A deletion is permanent, exactly like `delete_release`, and is written
   to the service log as an `expire` audit line.
+- A release whose manifest cannot be read is never swept. It gets an `expire`
+  line with status 500 and `unreadable manifest` on every sweep, and the other
+  expired releases are still deleted. `list_releases` keeps failing until the
+  server owner repairs it.
 - A `set_expiry` or an update that arrives first wins: the sweeper re-checks
   under the publisher lock before it deletes.
 - Releases published before expiry existed have no `expires_at` and never
