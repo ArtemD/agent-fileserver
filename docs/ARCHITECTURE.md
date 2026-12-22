@@ -208,7 +208,7 @@ management key can obtain one.
 
 | Threat | Mitigation |
 |---|---|
-| Guessing a ticket | 256 bits; failed attempts count towards the same per-IP limit as bad keys (10/minute, shared with `/mcp`) |
+| Guessing a ticket | 256 bits; failed attempts count towards the same per-IP limit as bad keys (10/minute, shared with `/mcp`; IPv6 by /64) |
 | Disk exhaustion | Declared size is capped (1 GiB default) and checked against `Content-Length`; Caddy caps the body at the same limit; free-space headroom is checked up front (507); archive size, extracted size and entry limits apply; one upload is received at a time |
 | Slow or stalled clients | One upload at a time; at most 60 minutes to send the body and 15 minutes to publish; at most 8 pending tickets |
 | Leakage | Ticket only in the `Authorization` header, which Caddy redacts from the access log; never in a URL, audit log or tool result beyond the one that mints it; short life and single use limit the damage of a leak |
@@ -401,6 +401,10 @@ Request deadlines are application budgets, not a promise about upstream limits.
 MCP JSON has a separately larger envelope limit because of base64 overhead.
 
 Authentication failures and uncached visitor password guesses are rate-limited.
+The client is counted by address for IPv4 (also IPv4-mapped IPv6) and by /64
+network for IPv6, because one IPv6 client normally controls a whole /64. Clients
+in one /64 therefore share a limit; a valid key is still never locked out by
+someone else's failures.
 Bcrypt work and the successful-password cache are bounded. Valid API keys are
 not locked out by another caller's failed-key guesses.
 

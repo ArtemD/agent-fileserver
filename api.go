@@ -346,6 +346,17 @@ func clientIP(r *http.Request) string {
 	return ip.Unmap().String()
 }
 
+// rateIP is what the per-client rate limits count. One IPv6 client normally
+// controls a whole /64 network, so that is its unit; IPv4 stays per address.
+func rateIP(r *http.Request) string {
+	ip, e := netip.ParseAddr(clientIP(r))
+	if e != nil || !ip.Is6() {
+		return clientIP(r)
+	}
+	network, _ := ip.Prefix(64) // drops any zone
+	return network.String()
+}
+
 type apiResponse struct {
 	http.ResponseWriter
 	status    int
@@ -462,7 +473,7 @@ func (a *apiServer) ServeHTTP(out http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Authenticate before inspecting paths or reading any request body.
-	key := "auth:" + clientIP(r)
+	key := "auth:" + rateIP(r)
 	raw := managementKey(r)
 	var identity agentIdentity
 	var err error
@@ -1361,7 +1372,7 @@ func (a *apiServer) authorize(w http.ResponseWriter, r *http.Request, id string)
 		return
 	}
 	if p.Protected {
-		key := "viewer-guess:" + clientIP(r) + ":" + token
+		key := "viewer-guess:" + rateIP(r) + ":" + token
 		username, password, basicOK := "", "", false
 		if len(r.Header.Get("Authorization")) <= 1024 {
 			username, password, basicOK = r.BasicAuth()

@@ -45,6 +45,9 @@ Each release on GitHub also lists every commit and the issues it closed.
 - Revoking a key, or its expiry, also stops publishes the server had already
   accepted, including running uploads. Before, they still went live
   ([#94](https://github.com/ArtemD/agent-fileserver/issues/94)).
+- Failed keys, failed upload tickets and visitor password guesses from IPv6 are
+  counted per /64 network instead of per address, because one client normally
+  controls a whole /64 ([#98](https://github.com/ArtemD/agent-fileserver/issues/98)).
 - `Operators:` names ending in `.env`, in any letter case, are refused, and
   existing ones are no longer served. Find affected releases before upgrading;
   see [Upgrades](docs/INSTALL.md#upgrades)

@@ -172,6 +172,12 @@ panel, revived with it, checked again at `PUT` and under the publish lock, with
 retries of completed updates still answered. It is Go-only: no tool can make a
 release expire sooner than a day, so the live test cannot set one up.
 
+`rate_test.go` covers what the per-client limits count: an IPv6 /64 as one
+client, IPv4 and IPv4-mapped addresses singly, for failed keys, failed tickets
+and visitor passwords. `mcp_live.py` shows the failed-key limit shared within a
+/64; it needs proxy mode, where `X-Forwarded-For` from the frontend is trusted,
+and is skipped otherwise.
+
 `ui_test.go` covers the MCP Apps side: the three `ui://agent-fileserver/*`
 resources (MIME type `text/html;profile=mcp-app`, `_meta.ui` with
 `prefersBorder`, `clipboardWrite` and the upload panel's `csp.connectDomains`),

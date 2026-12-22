@@ -262,7 +262,7 @@ func (a *apiServer) serveUpload(w http.ResponseWriter, r *http.Request, id strin
 		ok = false
 	}
 	if !ok {
-		if !a.rate("auth:"+clientIP(r), 10, time.Minute, true) {
+		if !a.rate("auth:"+rateIP(r), 10, time.Minute, true) {
 			apiError(w, 429, id, "too many authentication failures")
 			return
 		}

@@ -370,7 +370,7 @@ settings, even if the host later sends different tool inputs.
 | 409 | Idempotency conflict, earlier outcome ambiguous, or `release changed since confirmation` |
 | 413 | `Content-Length` larger than declared, or archive limits (size, extracted size, entries) exceeded |
 | 422 | `publisher refused artifact` (hidden files, secrets, links, …), or `spa` without a root `index.html` |
-| 429 | Another upload in progress, too many bad tickets from this IP (10/minute, shared with `/mcp`), or the publish rate limit (30/hour/key) |
+| 429 | Another upload in progress, too many bad tickets from this IP (10/minute, shared with `/mcp`; IPv6 clients are counted by /64 network), or the publish rate limit (30/hour/key) |
 | 507 | Not enough free disk |
 
 CORS on `/_upload`: the upload panel runs in an iframe on an origin the chat host

@@ -1813,6 +1813,25 @@ class MCPLive(unittest.TestCase):
               and error.get("hint"), "revoked upload error mismatch")
         check(self.release_totals()["count"] == before, "a revoked key published")
 
+    def test_98_ipv6_network_shares_the_failed_key_limit(self):
+        def bad_key(address):
+            status, _, _ = self.request("/mcp", "POST", body=b"{}", key="wrong-key", headers={
+                "Content-Type": "application/json", "X-Forwarded-For": address})
+            return status
+
+        first, second = ("2001:db8:%x:%x:" % (secrets.randbelow(65536), n) for n in (1, 2))
+        # A 429 for an untouched network means the service counts the peer, not
+        # the header, and earlier tests spent its limit.
+        untrusted = "X-Forwarded-For is not trusted here (direct mode)"
+        for n in range(1, 11):
+            status = bad_key(first + ":%x" % n)
+            if status == 429:
+                self.skipTest(untrusted)
+            check(status == 401, "bad key was not rejected")
+        if bad_key(second + ":1") == 429:
+            self.skipTest(untrusted)
+        check(bad_key(first + "ffff::1") == 429, "one /64 did not share the failed-key limit")
+
 
 if __name__ == "__main__":
     program = unittest.main(testRunner=SafeRunner(verbosity=2), exit=False)
