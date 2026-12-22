@@ -108,12 +108,11 @@ fails the whole sweep.
 
 `safeguards_test.go` covers limits that only show under stress: refusal for low
 disk space when a ticket is minted, at its `PUT` and again by the publisher once
-the upload is staged; at most four viewer
-password checks at once, with a fifth new login refused and a cached one served;
-a stalled request body and an unread response cut off on a real connection, with
-the management server's own timeouts scaled down (the 60-minute upload receive
-window is scaled in the test's response writer); and the audit line of an
-automatic expiry deletion, successful or failed.
+the upload is staged; at most four viewer password checks at once, with a fifth
+new login refused and a cached one served; a stalled request body and an unread
+response cut off on a real connection, with the management server's own timeouts
+scaled down (the 60-minute upload receive window is scaled in the test's response
+writer); and the audit line of an automatic expiry deletion, successful or failed.
 
 `confirm_test.go` covers human confirmation over 2026-07-28 elicitation:
 `delete_release`, `remove_password`, `publish_files` with `token` and
@@ -336,7 +335,7 @@ it outside the repository as above (CI uses `$RUNNER_TEMP/pw`). Use another
 - `ui_releases.test.mjs`: totals, filter, sort by newest, largest and expiring,
   open, copy, keep forever, delete only after a deliberate second press (mouse,
   touch and keyboard; double click, double tap and held keys do not delete;
-  focus; a fake clock drives the 500 ms guard and 5 s timeout), and the
+  focus, which a failed delete never takes from the host; a fake clock drives the 500 ms guard and 5 s timeout), and the
   phone-width card layout (375px frame: no sideways scroll, every cell and
   button inside the frame, the table back at 760px).
 - All three walk every state on a phone: `openPanel(file, { phone })` opens the

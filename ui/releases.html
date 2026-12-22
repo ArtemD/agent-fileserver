@@ -154,7 +154,7 @@
       el("td", { class: "nowrap c-exp" }, expiryCell(r)),
       el("td", { class: "c-actions" }, actions));
     // The row was rebuilt: keep the focus on its delete button.
-    if (hadFocus) { e.del.focus(); }
+    if (hadFocus) { refocus(e.del); }
   }
 
   function makeEntry(r) {
@@ -162,6 +162,12 @@
     setEntry(e, r);
     fill(e);
     return e;
+  }
+
+  // refocus restores a focus that a redraw dropped, but only while the panel has
+  // it: otherwise the person may be typing in the host's chat box.
+  function refocus(node) {
+    if (document.hasFocus()) { node.focus(); }
   }
 
   // ----- header and view -----
@@ -189,7 +195,7 @@
     var rows = $("rows");
     var focus = document.activeElement;   // re-adding the rows drops it
     rows.replaceChildren.apply(rows, list.map(function (e) { return e.tr; }));
-    if (rows.contains(focus)) { focus.focus(); }
+    if (rows.contains(focus)) { refocus(focus); }
     var empty = $("empty");
     if (entries.length === 0) { empty.textContent = "No releases yet."; }
     else if (list.length === 0) { empty.textContent = "No releases match the filter."; }
@@ -203,7 +209,10 @@
   function setBusy(e, on) { e.busy = on; fill(e); }
 
   function onOpen(e) {
-    if (e.err) { e.err = null; fill(e); }
+    // Drop only the message: rebuilding the row would drop the focus.
+    e.err = null;
+    var shown = e.tr.querySelector(".rowerr");
+    if (shown) { shown.remove(); }
     f.openLink(e.r.url).catch(function () {
       e.err = { error: "Could not open the link", hint: "Copy the link and open it in a browser." };
       fill(e);
@@ -275,7 +284,7 @@
     function failed(err) {
       e.err = err;
       fill(e);
-      if (document.activeElement === document.body) { e.del.focus(); }
+      if (document.activeElement === document.body) { refocus(e.del); }
     }
     f.call("delete_release", { token: token }).then(function (res) {
       e.busy = false;
