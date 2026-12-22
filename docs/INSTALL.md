@@ -239,8 +239,8 @@ Do every upgrade, by hand or by an agent, in this order:
 
    ```sh
    git fetch --tags && git tag --list 'v*' --sort=-v:refname | head -5
-   git show vX.Y.Z:docs/INSTALL.md   # this procedure, the notes, the backup steps
-   git show vX.Y.Z:CHANGELOG.md
+   git --no-pager show vX.Y.Z:docs/INSTALL.md   # this procedure, the notes, the backup steps
+   git --no-pager show vX.Y.Z:CHANGELOG.md
    ```
 
    Follow that version of this page from here on. Read every changelog section
@@ -252,7 +252,9 @@ Do every upgrade, by hand or by an agent, in this order:
    before anything stops or recreates the containers, including a step of an
    older note.
 3. **Back up** the data directory ([Backups and restore](#backups-and-restore)).
-4. **Upgrade** to a tested release tag (not `main`):
+4. **Upgrade** to a tested release tag (not `main`). If the checkout refuses, for
+   example because of local changes, stop there: the next command would only
+   rebuild the old version.
 
    ```sh
    git checkout vX.Y.Z

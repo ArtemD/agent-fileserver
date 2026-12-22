@@ -190,9 +190,11 @@ Verify with `python3 tests/mcp_live.py`.
 ## Upgrading (for agents asked to "upgrade" or "update" an install)
 
 The files in an installed checkout, this one included, are as old as the
-install. First run `git fetch --tags`, pick the target release and read
-`git show vX.Y.Z:AGENTS.md` (this section), `git show vX.Y.Z:docs/INSTALL.md`
-and `git show vX.Y.Z:CHANGELOG.md`; those replace the files in the checkout.
+install. First run `git fetch --tags`, pick the target release and read its
+`AGENTS.md` (this section), `docs/INSTALL.md` and `CHANGELOG.md` with
+`git --no-pager show vX.Y.Z:FILE`. Follow those instead of the files in the
+checkout, and do not copy them into it. They are long: read them in parts if
+your tool cuts off output.
 
 Follow docs/INSTALL.md [Upgrades](docs/INSTALL.md#upgrades) step by step; never
 skip the backup or a note's steps. In short: find the installed version, read
