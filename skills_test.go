@@ -175,4 +175,20 @@ func TestPublishSkillCoversSitesAndUpdates(t *testing.T) {
 			t.Errorf("the skill does not mention %s", want)
 		}
 	}
+	// Each of these was once wrong or missing, and led to deleted files, a duplicate or a refused publish.
+	text := strings.Join(strings.Fields(publishSkillMarkdown), " ")
+	for _, want := range []string{
+		"existing one keeps its own choice, shown by `release_info`, when you update it or call `set_expiry`",
+		"the content was not replaced, but a new `password` may already be active",
+		"does not serve routes with a dot",
+		"pass its name as `filename` to `begin_upload`",
+		"`\"truncated\": true` (only the newest releases) or `\"incomplete\": true` does not prove",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("the skill does not say: %s", want)
+		}
+	}
+	if !strings.Contains(hintCheckReleases, "a new password may already be active") {
+		t.Error("the hint hides that a failed update can change the password")
+	}
 }

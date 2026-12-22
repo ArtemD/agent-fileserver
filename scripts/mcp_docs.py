@@ -53,7 +53,7 @@ SKILL_OMITS = {
 # Every other name the skill puts in a code span: result fields and fixed values.
 SKILL_TERMS = {
     "bytes", "default_after_expiry", "delete", "expires_at", "hint", "incomplete", "keep",
-    "node_modules", "notice", "protected", "updated_at", "viewer",
+    "node_modules", "notice", "protected", "truncated", "updated_at", "viewer",
 }
 
 

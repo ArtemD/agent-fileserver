@@ -184,7 +184,7 @@ On a lost response, retry within **24 hours** of the first attempt using the
 `expires_in_days` and `after_expiry`; leaving `after_expiry` out is not the same
 as sending `keep`). Changed payloads conflict. After 24 hours or with another
 agent key, even in the same account, a retry can create a duplicate. Inspect
-`list_releases` and, if needed, `release_info` first. A list with
+`list_releases` and, if needed, `release_info` first. A list with `truncated` or
 [`incomplete`](#list_releases-result) does not prove that a release is absent: if
 `release_info` with its token does not show it either, ask the server owner
 before publishing again.
@@ -192,9 +192,11 @@ The server records the attempt only just before it activates the release. A
 publish that is refused, cancelled or fails before that record leaves the key
 free, so retry with it. After the record, a failed or interrupted publish is
 ambiguous: a retry gets 409, so inspect rather than publish another copy.
-The target of an update exists either way. If its `updated_at` is not later than
-the start of the first attempt, the update did not go through. If it is later,
-that update or another one did, so check the content.
+The target of an update exists either way. If its `updated_at` is missing or not
+later than the start of the first attempt, the content was not replaced. A new
+password is stored before the new content is selected, so it may already be
+active. If `updated_at` is later, that update or another one went through, so
+check the content.
 
 ### Update a release in place
 

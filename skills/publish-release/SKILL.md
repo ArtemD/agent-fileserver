@@ -17,8 +17,10 @@ restore a shared release, or recover an interrupted publish.
   visitor password. If the intended audience is unclear, ask first.
 - **How long?** Pass `expires_in_days` (whole days from now, 0 = never) if the
   link must last or end. Otherwise a new release gets the server default.
-- **Keep the files?** If `default_after_expiry` in `server_info` is `delete`,
-  expiry also deletes the files. If the user only wants the link to end, pass
+- **Keep the files?** Expiry also deletes the files if `after_expiry` is
+  `delete`. A new release gets `default_after_expiry` from `server_info`. An
+  existing one keeps its own choice, shown by `release_info`, when you update it
+  or call `set_expiry`. If the user only wants the link to end, pass
   `"after_expiry": "keep"`.
 
 Leave out any option you do not want to set: an empty `password`, `token` or
@@ -37,7 +39,9 @@ Leave out any option you do not want to set: an empty `password`, `token` or
   files, names such as `credentials.json` or `secrets/`, server-side scripts,
   symbolic links, and `.gz` or `.br` copies next to their originals.
 - Set `spa` to true only for a site whose own router handles paths that are not
-  files or folders. The router must allow for the `/TOKEN/` prefix. On nested
+  files or folders. It needs a site of more than one file with `index.html` at
+  the top level, and does not serve routes with a dot, such as `/users/j.doe`.
+  The router must allow for the `/TOKEN/` prefix. On nested
   routes relative paths break too: publish once to learn the token, then update
   with `<base href="/TOKEN/">` in `index.html` and `spa` set again. That build
   fits only this release: change the token to publish it as another one.
@@ -49,10 +53,15 @@ Leave out any option you do not want to set: an empty `password`, `token` or
 - For a small ZIP, tar, or tar.gz site whose actual bytes fit in the tool call,
   use `publish_archive`.
 - For a larger file you can read and send from a shell, use `begin_upload` and
-  run the command it returns. A ticket alone publishes nothing.
+  run the command it returns with `FILE` replaced by the path. A ticket alone
+  publishes nothing.
 - For a file only the user can access, offer `upload_from_computer` when the
   client can show the upload panel. Ask the user to choose the file there. The
   panel opens before anything is published.
+
+An archive becomes a website unless you say otherwise. To share a ZIP as a
+download, pass its name as `filename` to `begin_upload`, or ask the user to tick
+**Publish as one file** in the panel.
 
 If you have neither the file bytes nor an upload panel, explain what the user
 needs to supply. For a large upload, check `server_info` first for the limits
@@ -94,13 +103,17 @@ if the publish is still needed.
 
 An updated release existed before, so finding it proves nothing. Compare its
 `updated_at` (server time) with the value before the update, or with the start
-of your **first** attempt. If it is not later, the update did not go through. If
-it is later, your update or someone else's did: check the content before you
-publish again. `files` and `bytes` count the unpacked content.
+of your **first** attempt. If it is missing or not later, the content was not
+replaced, but a new `password` may already be active: tell the user, and set it
+again with `set_password` if in doubt. If it is later, your update or someone
+else's went through: check the content before you publish again. `files` and
+`bytes` count the unpacked content.
 
-A list marked `"incomplete": true` does not prove that a release is absent: if
-`release_info` with its token does not show it, ask the server owner before
-publishing again. For other errors, follow the `hint` if there is one.
+A list marked `"truncated": true` (only the newest releases) or
+`"incomplete": true` does not prove that a release is absent. If `release_info`
+with its token does not show it, or you do not know the token, ask the user or
+the server owner before publishing again. For other errors, follow the `hint` if
+there is one.
 
 ## Share the result
 
