@@ -16,6 +16,7 @@ GUIDE = {
     "server_info": "Check identity, limits, default expiry and free disk space",
     "list_releases": "List recent releases with totals and expiry; says when the list is incomplete",
     "release_info": "Inspect one release",
+    "list_visits": "See when and how often a release was opened",
     "publish_files": "Publish a few UTF-8 or base64 files",
     "publish_archive": "Unpack a base64 ZIP, tar or tar.gz on the server",
     "begin_upload": "Get a one-time ticket and a curl command for a large file or archive",
@@ -48,6 +49,8 @@ def check_defaults(root, info):
         "FSERVER_MAX_EXTRACT_BYTES": upload["max_extract_bytes"],
         "FSERVER_MAX_ENTRIES": upload["max_entries"],
         "FSERVER_DEFAULT_EXPIRY_DAYS": info["default_expiry_days"],
+        # Compose and the service spell booleans in lower case.
+        "FSERVER_RECORD_VISITS": str(info["visits"]["recording"]).lower(),
     }.items():
         # Both the API and Caddy receive the upload cap.
         count = 2 if key == "FSERVER_MAX_UPLOAD_BYTES" else 1

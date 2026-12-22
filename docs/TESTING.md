@@ -254,6 +254,20 @@ mode.
 and the SPA fallback are still served. `archive_test.go` makes tar and tar.gz
 files with `git archive` and skips those cases without git.
 
+`visits_test.go` covers what counts as a visit or a bot, the reduced values,
+which paths are served, the retention limits, the files and their recovery, and
+the one worker that owns them. `visits_api_test.go` covers `list_visits`
+through MCP: the `limit` argument, account separation, that refused and expired
+requests are not counted, that deletion and expiry remove the records while an
+update and a restart keep them, recording off, that neither the answer nor the
+file holds an IP address, `User-Agent` text or referrer path, that
+authorization does not wait for a blocked worker, that a stop saves the records
+and that `serve` refuses an unclear `FSERVER_RECORD_VISITS`.
+`visits_caddy_test.go` runs both Caddyfiles over published releases and checks
+which real requests are counted: pages with assets, redirects, missing files,
+the SPA fallback, `HEAD`, forged forwarding headers, revalidation, ranges,
+prefetches, bots and the Cloudflare country header.
+
 Run that command on Linux; the image contains a Linux executable. Without the
 variable only these external-binary tests skip. `download_snapshot_test.go`
 checks deletion and replacement at the first response byte, cancelled downloads
@@ -290,8 +304,16 @@ list, read, change or delete them. Shared helper: `tests/mcp_fixture.py`.
   has no network and a read-only key registry, Caddy mounts only public bytes
   read-only, both are healthy and restart automatically. It also plants crash
   leftovers, shows that a second service on the same data is refused and
-  removes nothing, and restarts `api` to see them removed. `FSERVER_TEST_COMPOSE`
+  removes nothing, and restarts `api` to see them removed. With visit
+  recording on it also checks that a counted visit survives that restart.
+  `FSERVER_TEST_BASE` and `FSERVER_TEST_RESOLVE` apply to this part.
+  `FSERVER_TEST_COMPOSE`
   overrides the compose command (for example `docker compose -p NAME`).
+- `mcp_live.py` opens a release as a browser, as a bot and with `HEAD`, then
+  checks `list_visits`: one visit, one bot, the referrer reduced to its domain,
+  no raw `User-Agent` or referrer path, limit refusals with a hint and
+  `release not found` for another account. With recording off it checks only
+  that the answer says so, then skips the counting.
 - `http_acceptance.py` checks static MIME, compression, caching (public
   releases are `public, no-cache` with an ETag) and ranges, SPA/404,
   denial behaviour, that release URLs ignore query strings, and immutable

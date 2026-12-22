@@ -135,7 +135,11 @@ var errorHints = map[string]string{
 		"or, on an update, to keep the current expiry. Nothing was changed.",
 	"invalid upload_from_computer arguments": "upload_from_computer takes only optional label, spa, password, token and expires_in_days, " +
 		"with the same rules as begin_upload. Nothing was changed.",
-	"invalid set_expiry arguments":     "set_expiry takes exactly token (from list_releases) and expires_in_days (0 to 3650, 0 = never expire). Nothing was changed.",
+	"invalid set_expiry arguments": "set_expiry takes exactly token (from list_releases) and expires_in_days (0 to 3650, 0 = never expire). Nothing was changed.",
+	"invalid list_visits arguments": "list_visits takes token (from list_releases) and optionally limit, a whole number from 1 to 1000 " +
+		"(default 50). Nothing was changed.",
+	"could not read visit records": "The server cannot use this release's visit records; the release and its link work as before. " +
+		"Retry once; if it happens again, tell the server owner, quoting request_id.",
 	"could not update release expiry":  hintServer + " Call release_info to see the current expires_at.",
 	"method not allowed":               "The HTTP method does not fit this endpoint (see the Allow header). Use the MCP tools, which choose the method for you.",
 	"origin not allowed":               "Browser requests from other websites are refused. Call this endpoint from an MCP client or curl, without an Origin header.",

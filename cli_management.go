@@ -31,6 +31,18 @@ func envPositive(name string) (int64, error) {
 	return n, nil
 }
 
+// envSwitch reads an optional setting that is on unless it says false. Another
+// spelling fails, so that a typo does not leave on what was meant to be off.
+func envSwitch(name string) (bool, error) {
+	switch os.Getenv(name) {
+	case "", "true":
+		return true, nil
+	case "false":
+		return false, nil
+	}
+	return false, fmt.Errorf("%s must be true or false", name)
+}
+
 // defaultExpiryDays is the release expiry when FSERVER_DEFAULT_EXPIRY_DAYS is unset.
 const defaultExpiryDays = 60
 
@@ -176,6 +188,11 @@ func runManagement(args []string, stdout, stderr io.Writer) error {
 		if cfg.DefaultExpiryDays, err = envExpiryDays("FSERVER_DEFAULT_EXPIRY_DAYS"); err != nil {
 			return err
 		}
+		recordVisits, err := envSwitch("FSERVER_RECORD_VISITS")
+		if err != nil {
+			return err
+		}
+		cfg.DisableVisits = !recordVisits
 		// One service per data directory, taken before anything is removed.
 		lock, err := lockDataDirectory(s)
 		if err != nil {
@@ -193,10 +210,33 @@ func runManagement(args []string, stdout, stderr io.Writer) error {
 		removeLeftovers(s, handler.incoming)
 		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
 		defer stop()
-		go handler.runExpirySweeper(ctx, expirySweepInterval)
-		return serveManagement(ctx, *socket, handler)
+		return serveService(ctx, *socket, handler)
 	}
 	return fmt.Errorf("unknown management command")
+}
+
+// visitCloseTimeout and the 15 s HTTP shutdown stay within compose's 30 s
+// stop_grace_period.
+const visitCloseTimeout = 10 * time.Second
+
+// serveService runs the management socket with the work beside it, and stops
+// in order: requests, expiry sweeper, then the visit records, which are saved
+// while the caller still holds the data directory lock.
+func serveService(ctx context.Context, socket string, a *apiServer) error {
+	a.visits.start()
+	sweepCtx, stopSweep := context.WithCancel(ctx)
+	swept := make(chan struct{})
+	go func() {
+		defer close(swept)
+		a.runExpirySweeper(sweepCtx, expirySweepInterval)
+	}()
+	err := serveManagement(ctx, socket, a)
+	stopSweep()
+	<-swept
+	if a.visits.close(visitCloseTimeout) != nil {
+		auditLine("visits", 500, "", "", "could not save visit records at stop")
+	}
+	return err
 }
 
 // removeStaleSocket deletes a leftover socket from a crashed previous run, so a

@@ -91,7 +91,7 @@ func TestMCPInitializeDiscoveryAndAnnotations(t *testing.T) {
 			} `json:"tools"`
 		} `json:"result"`
 	}
-	if err := json.Unmarshal(w.Body.Bytes(), &list); err != nil || w.Code != 200 || len(list.Result.Tools) != 13 {
+	if err := json.Unmarshal(w.Body.Bytes(), &list); err != nil || w.Code != 200 || len(list.Result.Tools) != 14 {
 		t.Fatalf("tools: %d %s (%v)", w.Code, w.Body, err)
 	}
 	for _, tool := range list.Result.Tools {
@@ -99,7 +99,7 @@ func TestMCPInitializeDiscoveryAndAnnotations(t *testing.T) {
 		if tool.Annotations.OpenWorld != wantOpenWorld || tool.InputSchema["additionalProperties"] != false {
 			t.Fatalf("unsafe schema/annotation: %+v", tool)
 		}
-		if tool.Name == "download_release" && !tool.Annotations.ReadOnly || tool.Name == "remove_password" && !tool.Annotations.Destructive {
+		if (tool.Name == "download_release" || tool.Name == "list_visits") && !tool.Annotations.ReadOnly || tool.Name == "remove_password" && !tool.Annotations.Destructive {
 			t.Fatalf("incorrect annotation: %+v", tool)
 		}
 		if strings.Contains(string(mustJSON(t, tool.InputSchema)), "bearer") {
@@ -230,7 +230,7 @@ func TestMCPSessionless20260728(t *testing.T) {
 		} `json:"result"`
 	}
 	w = mcpPost20260728(t, f, "tools/list", "", nil, true)
-	if err := json.Unmarshal(w.Body.Bytes(), &list); err != nil || w.Code != 200 || list.Result.ResultType != "complete" || len(list.Result.Tools) != 13 {
+	if err := json.Unmarshal(w.Body.Bytes(), &list); err != nil || w.Code != 200 || list.Result.ResultType != "complete" || len(list.Result.Tools) != 14 {
 		t.Fatalf("tools/list: %d %s (%v)", w.Code, w.Body, err)
 	}
 	linked := 0
@@ -313,7 +313,7 @@ func TestMCPOfficialSDKClientAndRevocation(t *testing.T) {
 	}
 	defer session.Close()
 	tools, err := session.ListTools(ctx, nil)
-	if err != nil || len(tools.Tools) != 13 {
+	if err != nil || len(tools.Tools) != 14 {
 		t.Fatalf("SDK ListTools: %v", err)
 	}
 	result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "server_info", Arguments: map[string]any{}})
@@ -804,6 +804,9 @@ func TestMCPDocumentation(t *testing.T) {
 		Limits map[string]int64
 		Upload map[string]int64
 		Expiry int `json:"default_expiry_days"`
+		Visits struct {
+			Recording bool `json:"recording"`
+		} `json:"visits"`
 	}
 	if err := json.Unmarshal(mcpTool(t, f, "server_info", map[string]any{}, false), &info); err != nil {
 		t.Fatal(err)

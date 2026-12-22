@@ -33,6 +33,7 @@ cp .env.example .env    # then edit
 | `FSERVER_MAX_EXTRACT_BYTES` | Optional. Largest total unpacked size of an uploaded archive in bytes |
 | `FSERVER_MAX_ENTRIES` | Optional. Most files and directories in an uploaded archive (ZIP is limited to 65,534 anyway) |
 | `FSERVER_DEFAULT_EXPIRY_DAYS` | Optional. Days until a new release is deleted automatically; `0` means new releases never expire. Range 0 to 3650. An agent can override it per release with `expires_in_days` or `set_expiry`; `server_info` shows it as `default_expiry_days` |
+| `FSERVER_RECORD_VISITS` | Optional. `true` (default) records [visits](#visit-records) to releases; `false` records nothing new. Any other value stops the service at start. `server_info` shows it as `visits.recording` |
 | `COMPOSE_FILE` | Set to `compose.yaml:compose.direct.yaml` to make direct mode the default |
 
 See [default limits and expiry](MCP.md#limits-and-real-client-testing). Lowering
@@ -142,6 +143,7 @@ the key registry read-only, so a compromised service cannot mint keys.
 | `init` (one-shot) | Creates host directories with the right owners, then exits |
 | `data/public/` | Immutable public release bytes |
 | `data/{policies,manifests,credentials,staging,incoming,trash,api-state}/` | Private state (`0700`, UID 10001) |
+| `data/visits/` | Private [visit records](#visit-records), one file per release (`0700`, UID 10001) |
 | `logs/access.json` | Private rotated JSON access log (`0600`, UID 10002; read with `sudo`) |
 | Volumes `socket`, `caddy-state` | API socket; Caddy certificates/state |
 
@@ -203,6 +205,46 @@ and will be retried), the `release` token and a `request_id`. A 500 line with
 `"error":"unreadable manifest"` names a release the sweeper skips; see
 [Damaged records](#damaged-records). Changing the setting affects only releases published afterwards; run
 `docker compose up -d --wait` to apply it.
+
+## Visit records
+
+The service records when releases are opened, for the `list_visits` MCP tool
+([what counts and what is stored](MCP.md#visits)). It stores the time, browser
+and system family, referring domain and country, without IP addresses or visitor
+IDs. Visit times of a link sent to one person can still say something about that
+person, so treat `data/visits/` and its backups as private. If your visitors need
+to be told about this, that is yours to do.
+
+**Turn it off:** set `FSERVER_RECORD_VISITS=false` in `.env` and run your
+`docker compose ... up -d --wait` command again (direct mode: with both `-f`
+files). Nothing new is recorded. Stored visits stay readable until they are 90
+days old or their release is deleted. `true` turns recording on again, and
+`list_visits` reports the latest pause as `gap`.
+
+**Country** is recorded only when the request carries `CF-IPCountry`, which
+Cloudflare adds when the server is behind it: in the Cloudflare dashboard open
+the domain, then **Network**, and turn on **IP Geolocation**. Without it the
+country is unknown. To check, open a release from a browser and ask an agent to
+`list_visits`. If visitors can also reach the server without passing through
+Cloudflare, they can send any country they like, so restrict the origin to
+Cloudflare (for example with a tunnel or a firewall) before you rely on it.
+
+**Not the access log.** `logs/access.json` is Caddy's own log, with IP addresses
+and request headers, rotated and kept for up to 14 days. This setting and the
+steps below do not change it.
+
+**Erase stored visits.** Stop the service first, or it writes its copy back:
+
+```sh
+DATA=./data   # your FSERVER_DATA_DIR
+docker compose stop api
+sudo rm -rf "$DATA/visits"   # every release; totals and recorded_since start again
+docker compose start api
+```
+
+For one release, remove only `"$DATA/visits/TOKEN.json"`. Its totals start again
+from zero, but `recorded_since` still shows the earlier date. Backups made earlier
+still hold the old records.
 
 ## Logs and status
 
@@ -297,6 +339,32 @@ new domain from the first response; no migration runs and no manifest is
 rewritten. Links already handed out on the old domain keep working only while
 that hostname still reaches this server, so keep it pointed here (or redirect
 it) until those links have aged out.
+
+**Upgrading to the release with visit records (0.12.0):** the service starts
+recording [visits](#visit-records) to all releases, existing ones included, as
+soon as the new version runs. Releases, keys and links do not change. New data
+goes to `data/visits/`.
+
+1. **To keep recording off**, add this line to `.env` before you upgrade (the old
+   version ignores it):
+
+   ```sh
+   FSERVER_RECORD_VISITS=false
+   ```
+
+2. Back up and upgrade as usual.
+3. Check: `server_info` shows `"visits": {"recording": true, …}`, or `false` if
+   you turned it off. With recording on, open a release in a browser and ask an
+   agent to `list_visits` for it: it counts one visit. `recorded_since` starts at
+   the upgrade, so earlier opens are not in the numbers.
+4. Optional, behind Cloudflare: turn on the country header
+   ([Visit records](#visit-records)).
+
+Clients that cache the tool list must refresh it to see `list_visits`. To roll
+back, check out the previous tag and rebuild as usual. An older version ignores
+`data/visits/` and never removes old entries from it, so delete it with the
+service stopped (`sudo rm -rf "$DATA/visits"`), also if you plan to upgrade again
+later: the time on the older version is not reported as a pause.
 
 **Upgrading to the release with stricter publishing (0.11.0):** data and keys
 keep their format. Back up and upgrade as usual, and tell the owners of
@@ -522,7 +590,9 @@ sudo tar -C "$(dirname "$DATA")" --numeric-owner -czf ../agent-fileserver-backup
 docker compose start api
 ```
 
-Keep backups private (they contain key hashes and policies); never commit them.
+Keep backups private (they contain key hashes, policies and visit records); never
+commit them. A restore brings back the visit records of that time; entries older
+than 90 days are removed again.
 
 To restore, keep publishing clients and `/mcp` closed until the checks pass:
 
@@ -579,6 +649,14 @@ logged once per service start, when its account lists its releases.
 a new policy; remove the password afterwards if the release should be public.
 **Never** run `migrate-policies` for this: it makes a release without a policy
 public. An old policy from a backup may also be public or hold an old password.
+
+**Visit records.** A file in `data/visits/` that is damaged is deleted by the
+service, which logs one line and starts counting again; `list_visits` then shows
+the later time in `recorded_since`. If the file cannot be read (for example wrong
+ownership or mode, or written by a newer version), it is left alone, nothing is recorded
+for that release and `list_visits` answers `could not read visit records`. Check
+`docker compose logs api` and that the files belong to UID 10001 with mode `0600`. Visitors are
+not affected.
 
 **Manifest.** First make a [backup](#backups-and-restore) under a new file name.
 Then take the one file from an older backup:

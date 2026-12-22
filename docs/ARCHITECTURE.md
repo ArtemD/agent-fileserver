@@ -57,7 +57,7 @@ their existing account, access and confirmation checks.
   filesystem Unix socket. No public API TCP port, IP network access, capabilities, owner-home
   access, uploaded code execution, arbitrary URL fetching, or remote shell.
 - Public bytes are under `data/public` (mounted read-only into Caddy). Manifests, access policies,
-  credentials, incoming data, replay state, staging and soft trash are outside
+  credentials, incoming data, replay state, staging, visit records and soft trash are outside
   that directory. The credential directory is read-only inside the service's
   mount namespace; owner-local token administration remains possible.
 - Filesystem state, not a database. Persistent state and atomic renames support
@@ -324,6 +324,46 @@ missing or malformed, so the owner can remove it while visitors are denied.
 The approval distinguishes a missing policy from an invalid file and binds
 the file contents when they can be read safely.
 The management key still determines what the client can access.
+
+## Visit records
+
+The service records visits where it already decides them: at
+`/_internal/authorize`, after the expiry and password checks, so a refused
+request is never recorded. Caddy's routes are unchanged and no script, cookie or
+beacon is added to published pages. Which requests count and what `list_visits`
+returns is in [MCP: Visits](MCP.md#visits). It is an MCP tool behind the same
+account check as `release_info`.
+
+**What is kept.** Per release, a private file `data/visits/TOKEN.json` (`0600`,
+directory `0700`) with totals, per-day counts and at most 1,000 visits: time,
+country, browser family, operating system family and referring domain. No IP
+address, cookie, visitor ID, `User-Agent` text or full referrer is stored, and
+visits are not linked to each other. This is still not anonymity: when a link
+went to one person, the visit times say something about that person, and a
+referring subdomain can name an organisation or a person. Visit times older than
+90 days are removed, hourly and whenever a record is read or written.
+
+**Untrusted input.** Every value comes from a visitor. Browser and system names
+are fixed lists, the referrer must pass as a public domain name, and the country
+must be a two-letter `CF-IPCountry` header. This keeps free text out of an
+agent's context, but the values can still be forged, and a referrer domain is
+chosen by whoever sends it. They are data, never instructions. `CF-IPCountry` is
+trustworthy only when visitors cannot reach the server except through
+Cloudflare; the service does not check that.
+
+**Visitors are not slowed down.** Authorization only reduces the headers and
+offers an event to a bounded queue without waiting. A single background worker
+owns the records and all file access: it checks that the path is a document in
+the authorized content version, keeps a bounded cache and writes every 30 seconds
+and at shutdown. A full queue drops visits rather than delaying a page. A write
+waits while free space or inodes are below the publishing reserve. The worker
+never takes the publisher lock. Deleting or expiring a release tells it to remove
+the record after the release has left `public/`, and an hourly sweep removes
+anything that was missed. A file that fails validation is discarded and counting
+starts again; a read error leaves it in place.
+
+The Caddy access log is a separate record (below): it holds IP addresses and full
+request headers, and `FSERVER_RECORD_VISITS` does not affect it.
 
 ## Credentials and privacy
 

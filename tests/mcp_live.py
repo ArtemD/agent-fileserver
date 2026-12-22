@@ -28,6 +28,10 @@ browser behaviour is tested separately with the tests/ui_*.test.mjs files.
 Accounts (issue #32): every fixture key is in the suite's own account, so the
 suite never sees the installation's other releases; a key of a second account
 cannot list, read, change or delete them, and gets "release not found".
+Visits (issue #107): a browser open counts once, a bot separately and HEAD not
+at all; list_visits shows only the reduced referrer and browser values, and
+another account gets "release not found". With FSERVER_RECORD_VISITS=false on
+the stack the counting part is skipped.
 Set FSERVER_TEST_LARGE=1 for an additional exact-100-MiB decoded archive check
 and a 256 MiB single-file upload/download round trip.
 """
@@ -204,7 +208,9 @@ class MCPLive(unittest.TestCase):
         hfile = stem.with_suffix(".headers")
         response_headers = stem.with_suffix(".response-headers")
         response_body = stem.with_suffix(".response")
-        lines = ["User-Agent: agent-fileserver-mcp-live"]
+        lines = []
+        if not any(name.lower() == "user-agent" for name in (headers or {})):
+            lines.append("User-Agent: agent-fileserver-mcp-live")
         if not any(name.lower() == "accept-encoding" for name in (headers or {})):
             lines.append("Accept-Encoding: identity")
         if password is not None:
@@ -221,7 +227,9 @@ class MCPLive(unittest.TestCase):
         private_write(response_body, b"")
         args = ["curl", "-q", "--silent", "--show-error", "--path-as-is",
                 "--max-time", str(max_time), "--max-filesize", str(max_bytes),
-                "--request", method, "--header", "@" + str(hfile),
+                # curl waits for a body after --request HEAD; --head does not.
+                *(["--head"] if method == "HEAD" else ["--request", method]),
+                "--header", "@" + str(hfile),
                 "--dump-header", str(response_headers),
                 "--output", str(response_body), "--write-out", "%{http_code}"]
         if RESOLVE:
@@ -1835,6 +1843,63 @@ class MCPLive(unittest.TestCase):
         if bad_key(second + ":1") == 429:
             self.skipTest(untrusted)
         check(bad_key(first + "ffff::1") == 429, "one /64 did not share the failed-key limit")
+
+    def test_99_visits_are_counted_and_reduced(self):
+        browser = "Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0"
+        bot = "Slackbot-LinkExpanding 1.0 (+https://api.slack.com/robots)"
+        referrer_path = "private-path-" + secrets.token_hex(8)
+        view = self.publish()
+        token = view["token"]
+        recording = self.tool("server_info", {}).get("visits", {}).get("recording")
+        check(type(recording) is bool, "server_info does not say whether visits are recorded")
+        opened = {"User-Agent": browser, "Accept": "text/html,application/xhtml+xml",
+                  "Sec-Fetch-Dest": "document", "Sec-Fetch-Mode": "navigate",
+                  "Referer": "https://www.news.example.com/" + referrer_path + "?q=1",
+                  "CF-IPCountry": "FI"}
+        # The bot and HEAD go first: once the visit shows, they were handled too.
+        for method, headers in (("GET", {"User-Agent": bot}), ("HEAD", opened), ("GET", opened)):
+            check(self.request("/" + token + "/", method, anonymous=True, headers=headers)[0] == 200,
+                  "visit fixture request failed")
+        report = self.tool("list_visits", {"token": token})
+        if not recording:
+            check(report.get("recording") is False and not report.get("visits"),
+                  "visits listed or recording claimed while it is off")
+            self.skipTest("visit recording is off on this stack")
+        deadline = time.monotonic() + 15  # recording does not wait for the visitor
+        while report.get("total") != {"visits": 1, "bots": 1} and time.monotonic() < deadline:
+            time.sleep(0.5)
+            report = self.tool("list_visits", {"token": token})
+        check(report.get("recording") is True and report.get("total") == {"visits": 1, "bots": 1},
+              "expected one visit and one bot (HEAD is not counted)")
+        visits = report.get("visits")
+        check(isinstance(visits, list) and len(visits) == 1
+              and report.get("stored") == 1 and report.get("returned") == 1,
+              "the bot was listed or the visit is missing")
+        check(visits[0].get("referrer") == "news.example.com"
+              and visits[0].get("browser") == "Firefox" and visits[0].get("os") == "Linux",
+              "visit values are not the reduced ones")
+        # Behind Cloudflare the header is replaced with the real country.
+        country = visits[0].get("country")
+        check(not country or re.fullmatch(r"[A-Z]{2}|Tor", country), "unexpected country value")
+        check(report.get("limits") == {"max_visits": 1000, "max_days": 90}
+              and report.get("notice") and report.get("recorded_since") and report.get("last_visit"),
+              "visit answer lacks limits, notice or times")
+        text = json.dumps(report)
+        check(referrer_path not in text and "Mozilla" not in text and "Gecko" not in text
+              and "Slackbot" not in text, "visit answer carries raw request text")
+        for limit in (0, 1001):
+            self.tool_error("list_visits", {"token": token, "limit": limit})
+        check(self.tool("list_visits", {"token": token, "limit": 1}).get("returned") == 1,
+              "limit 1 was not honoured")
+
+        other = self.create_key(self.tag + "-visits-other", account=self.tag + "-b")
+        cls, key = type(self), type(self).key
+        try:
+            cls.key = other
+            check(self.tool_error("list_visits", {"token": token})["error"] == "release not found",
+                  "another account can read visits")
+        finally:
+            cls.key = key
 
 
 if __name__ == "__main__":

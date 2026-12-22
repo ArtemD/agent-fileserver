@@ -10,6 +10,20 @@ Each release on GitHub also lists every commit and the issues it closed.
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-22
+
+### Added
+
+- `Operators:` visits to releases are now recorded, **on by default**: time,
+  browser and system family, referring domain and, behind Cloudflare, country,
+  without IP addresses, cookies or visitor IDs. Set
+  `FSERVER_RECORD_VISITS=false` before upgrading to keep it off; see
+  [Upgrades](docs/INSTALL.md#upgrades)
+  ([#107](https://github.com/ArtemD/agent-fileserver/issues/107)).
+- A `list_visits` tool tells an agent when and how often a release of its account
+  was opened, with likely bots counted separately. `server_info` reports whether
+  recording is on ([#107](https://github.com/ArtemD/agent-fileserver/issues/107)).
+
 ### Fixed
 
 - The upgrade guide, also for agents, now starts by reading the notes of the
@@ -437,7 +451,8 @@ Each release on GitHub also lists every commit and the issues it closed.
   passwords, per-agent keys administered from the host, and hardened
   containers.
 
-[Unreleased]: https://github.com/ArtemD/agent-fileserver/compare/v0.11.0...HEAD
+[Unreleased]: https://github.com/ArtemD/agent-fileserver/compare/v0.12.0...HEAD
+[0.12.0]: https://github.com/ArtemD/agent-fileserver/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/ArtemD/agent-fileserver/compare/v0.10.2...v0.11.0
 [0.10.2]: https://github.com/ArtemD/agent-fileserver/compare/v0.10.1...v0.10.2
 [0.10.1]: https://github.com/ArtemD/agent-fileserver/compare/v0.10.0...v0.10.1
