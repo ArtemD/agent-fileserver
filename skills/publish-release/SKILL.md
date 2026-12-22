@@ -19,8 +19,8 @@ restore a shared release, or recover an interrupted publish.
   link must last or end. Otherwise a new release gets the server default.
 - **Keep the files?** Expiry also deletes the files if `after_expiry` is
   `delete`. A new release gets `default_after_expiry` from `server_info`. An
-  existing one keeps its own choice, shown by `release_info`, when you update it
-  or call `set_expiry`. If the user only wants the link to end, pass
+  existing one keeps its own choice when you update it or call `set_expiry`:
+  check it with `release_info` first. If the user only wants the link to end, pass
   `"after_expiry": "keep"`.
 
 Leave out any option you do not want to set: an empty `password`, `token` or
@@ -54,7 +54,7 @@ Leave out any option you do not want to set: an empty `password`, `token` or
 - For a small ZIP, tar, or tar.gz site whose actual bytes fit in the tool call,
   use `publish_archive`.
 - For a larger file you can read and send from a shell, use `begin_upload` and
-  run the command it returns with `FILE` replaced by the path. A ticket alone
+  run the command it returns with `FILE` replaced by the quoted path. A ticket alone
   publishes nothing.
 - For a file only the user can access, offer `upload_from_computer` when the
   client can show the upload panel. Ask the user to choose the file there. The
@@ -70,8 +70,9 @@ and what fits on the disk now.
 
 ## Update a release
 
-Pass the existing `token` to any of these methods. The `/TOKEN/` link stays the
-same, but:
+Note `updated_at` from `release_info` first: it shows later whether the update
+went through. Then pass the existing `token` to any of these methods. The
+`/TOKEN/` link stays the same, but:
 
 - **All files are replaced.** Send the complete site, not only the changed
   files: anything missing from the new content is gone, and links to it break.
@@ -97,6 +98,11 @@ finished, the retry publishes nothing and returns the release as it is now. For
 a ticket upload, call `begin_upload` again with those same inputs for a fresh
 ticket. In the upload panel, use **Try again**.
 
+Always try that first. The server may still be working on the first attempt: an
+upload that arrived in full is published within 15 minutes, even if the client
+is gone. If the answer is that it is busy or an upload is in progress, wait and
+retry with the same key.
+
 After 24 hours or with another agent key, even in the same account, a retry can
 publish again. In that case, or if the outcome is unclear, check
 `list_releases` and `release_info` first, and use a new `idempotency_key` only
@@ -106,18 +112,18 @@ An updated release existed before, so finding it proves nothing. Compare its
 `updated_at` with the value it had before the update; do not compare it with
 your own clock.
 
-- Missing or unchanged: the content was not replaced. A new `password` may be
+- Missing or unchanged: the content has not been replaced. If the first attempt
+  may still be running, wait and look again. A new `password` may be
   active all the same, so tell the user, and change it only if they ask.
 - Changed: your update or someone else's went through. Check the content before
   you publish again.
 - You do not know the old value: check the content. `files` and `bytes` count the
   unpacked content.
 
-A list marked `"truncated": true` (only the newest releases) or
-`"incomplete": true` does not prove that a release is absent. If `release_info`
-with its token does not show it, or you do not know the token, ask the user or
-the server owner before publishing again. For other errors, follow the `hint` if
-there is one.
+A list marked `"truncated": true` leaves out older releases: look them up with
+`release_info` and their token. If it is marked `"incomplete": true`, a release
+that neither shows may still exist: ask the server owner before publishing
+again. For other errors, follow the `hint` if there is one.
 
 ## Share the result
 

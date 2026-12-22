@@ -184,17 +184,20 @@ On a lost response, retry within **24 hours** of the first attempt using the
 `expires_in_days` and `after_expiry`; leaving `after_expiry` out is not the same
 as sending `keep`). Changed payloads conflict. After 24 hours or with another
 agent key, even in the same account, a retry can create a duplicate. Inspect
-`list_releases` and, if needed, `release_info` first. A list with `truncated` or
-[`incomplete`](#list_releases-result) does not prove that a release is absent: if
-`release_info` with its token does not show it either, ask the server owner
-before publishing again.
+`list_releases` and, if needed, `release_info` first. A list with `truncated`
+leaves out older releases: look them up with `release_info` and their token. If
+the list is [`incomplete`](#list_releases-result), a release that neither shows
+may still exist: ask the server owner before publishing again.
 The server records the attempt only just before it activates the release. A
 publish that is refused, cancelled or fails before that record leaves the key
 free, so retry with it. After the record, a failed or interrupted publish is
 ambiguous: a retry gets 409, so inspect rather than publish another copy.
+An upload that arrived in full is published within 15 minutes, even if the
+client disconnects. Until then the first attempt can still succeed, so wait
+before deciding that it failed.
 The target of an update exists either way. Compare its `updated_at` with the
 value it had before the update, not with the client's clock. If it is missing or
-unchanged, the content was not replaced. A new password is stored before the new
+unchanged, the content has not been replaced. A new password is stored before the new
 content is selected, so it may already be active. If `updated_at` changed, that
 update or another one went through. In that case, or if the old value is unknown,
 check the content.
@@ -539,7 +542,7 @@ Result:
 }
 ```
 
-`FILE` in `command` is a literal placeholder: replace it with the local path and
+`FILE` in `command` is a literal placeholder: replace it with the quoted local path and
 run the command. The response of the `PUT` is the published release, in the
 same shape `publish_archive` returns (`token`, `url`, `files`, `bytes`,
 `protected`, `expires_at`, `after_expiry`, `notice`, …). The tool is not read-only and not idempotent by itself.

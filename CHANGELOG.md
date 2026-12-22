@@ -30,7 +30,8 @@ Each release on GitHub also lists every commit and the issues it closed.
   `after_expiry`, so a new expiry date can delete its files. It also covers the
   limits of `spa`, archives shared as downloads, truncated lists, and a password
   that changed although the update failed. To check an update, compare
-  `updated_at` with its old value, not with your own clock
+  `updated_at` with its old value, not with your own clock, and
+  allow 15 minutes for an upload that lost its connection
   ([#120](https://github.com/ArtemD/agent-fileserver/issues/120)).
 
 ## [0.15.0] - 2026-12-22
