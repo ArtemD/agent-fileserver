@@ -73,7 +73,7 @@ an already running disposable test stack. Never set that flag on an install host
 | `skills.go`, `skills/publish-release/SKILL.md` | Optional publishing workflow served as a static Markdown resource over MCP Skills |
 | `ui.go` | MCP Apps: embeds `ui/`, links tools to panels with `_meta.ui`, registers the `ui://agent-fileserver/*` resources |
 | `ui/` | Panel sources: `release.html`, `releases.html`, `upload.html`, shared `bridge.js` (MCP Apps client) and `base.css`; inlined at start |
-| `authorization_revision_test.go`, `download_snapshot_test.go` | Real-Caddy authorization race and bounded download snapshot regressions; set `FSERVER_TEST_CADDY_BIN` as in docs/TESTING.md |
+| `authorization_revision_test.go`, `download_snapshot_test.go`, `caddy_log_test.go` | Real-Caddy authorization race, bounded download snapshot and log redaction regressions; set `FSERVER_TEST_CADDY_BIN` as in docs/TESTING.md |
 | `ui_test.go` | Go tests for the panel resources, tool metadata, composition, `upload_from_computer` and `/_upload` CORS |
 | `tests/` | Live tests against a running stack |
 | `tests/ui_host.mjs`, `tests/ui_*.test.mjs` | Mock MCP Apps host and the browser tests of the three panels (Playwright, Chromium) |
@@ -180,8 +180,8 @@ On an exe.dev VM: run `scripts/exe-dev-up.sh` from the repository root, then
 tell the owner to run, from their own computer, `ssh exe.dev share port VMNAME 8000`
 and `ssh exe.dev share set-public VMNAME`. Elsewhere: `cp .env.example .env`,
 set `FSERVER_DOMAIN` and `FSERVER_MODE`, then
-`FSERVER_VERSION=$(git describe --tags --always --dirty) docker compose up -d --build --wait`
-(direct mode adds `-f compose.direct.yaml`). Create keys only into a private
+`FSERVER_VERSION=$(git describe --tags --always --dirty) docker compose up -d --build --wait --force-recreate`
+(direct mode: `docker compose -f compose.yaml -f compose.direct.yaml up -d --build --wait --force-recreate`). Create keys only into a private
 file, never into chat, logs or the repository (see README "Create an agent key").
 Verify with `python3 tests/mcp_live.py`.
 
@@ -191,7 +191,9 @@ Follow docs/INSTALL.md [Upgrades](docs/INSTALL.md#upgrades) step by step; never
 skip the backup or a note's steps. In short: find the installed version, read
 every CHANGELOG section and **Upgrading to …** note between it and the target,
 back up `data/`, check out a release tag (never `main` for an install), rebuild
-(`scripts/exe-dev-up.sh` on exe.dev), do the notes' steps, then verify with
+with `docker compose up -d --build --wait --force-recreate`
+(direct mode: `docker compose -f compose.yaml -f compose.direct.yaml up -d --build --wait --force-recreate`;
+on exe.dev: `scripts/exe-dev-up.sh`), do the notes' steps, then verify with
 `server_info`, `token list` and `python3 tests/mcp_live.py`. Run only the
 owner-side commands the notes give, and never print or move keys. Finish by
 telling the owner, in plain words, what changed for them and anything only they

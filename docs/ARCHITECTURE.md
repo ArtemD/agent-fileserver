@@ -75,7 +75,9 @@ Tar/tar.gz and ZIP input is bounded before publication. Both may contain a flat
 site or one wrapper directory (one leading `./` is accepted in tar). Extraction never follows links or applies archive
 ownership/permissions. Traversal, absolute paths, duplicates, conflicting types,
 special files, encrypted/unsupported ZIPs, corrupt data and resource-limit
-violations are rejected. Known harmless Mac packaging metadata is the only
+violations are rejected. The ZIP entry limit is checked before the archive is
+opened, on the same directory record the standard library reads; a file where
+the two could differ is refused. Known harmless Mac packaging metadata is the only
 documented omission; secrets are rejected, not silently removed. Only the
 standard library's tar, gzip and ZIP/deflate readers parse uploads. Other
 containers (xz, zstd, bzip2, 7z, rar, lzip, lz4) are named from their first
@@ -348,8 +350,11 @@ Authentication failures and uncached visitor password guesses are rate-limited.
 Bcrypt work and the successful-password cache are bounded. Valid API keys are
 not locked out by another caller's failed-key guesses.
 
-Private rotated JSON access logs retain unsampled origin requests and redact
-Authorization/Cookie. Operation audits (including automatic `expire` deletions) include identifiers/status, never request
+Private rotated JSON access logs retain unsampled origin requests. Caddy writes
+two logs that can carry request headers: that access log and its runtime log on
+stderr (`docker compose logs caddy`), which reports errors such as a cut proxied
+response. Both redact Authorization/Cookie (Caddy's default), and a filter in
+each replaces `X-Auth-Token`, so neither key header reaches a log. Operation audits (including automatic `expire` deletions) include identifiers/status, never request
 bodies, raw MCP arguments, archive contents, passwords or agent credentials.
 Logs, backups and credentials are never web roots.
 

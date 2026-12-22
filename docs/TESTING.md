@@ -148,8 +148,14 @@ docker rm "$cid"
 FSERVER_TEST_CADDY_BIN=/tmp/fserver-test-caddy go test -race .
 ```
 
+`caddy_log_test.go` uses the same binary with the repository's proxy and direct
+Caddyfiles, addresses and paths replaced. It cuts an `/mcp` response from the
+upstream and from the client, waits for Caddy's `aborting with incomplete
+response` diagnostic, and checks that a synthetic `X-Auth-Token` key is in
+neither Caddy's runtime log nor the access log.
+
 Run that command on Linux; the image contains a Linux executable. Without the
-variable only this external-binary test skips. `download_snapshot_test.go`
+variable only these external-binary tests skip. `download_snapshot_test.go`
 checks deletion and replacement at the first response byte, cancelled downloads
 and rechecking the current size limit. Browser tests cover cancellation before
 sending, uncertain publication after sending, exact retries, and schema-valid
@@ -401,7 +407,9 @@ unit/static checks on Go 1.26 and 1.27, a **ui** job that installs Playwright
 install's `playwright install --with-deps chromium`, with `NODE_PATH` pointing
 there) and runs every `tests/ui_*.test.mjs`, and an **integration** job that builds
 and starts the real compose stack and runs every live test above against it,
-including the 100 MiB MCP upload and the 256 MiB ticket upload. Superseded
+including the 100 MiB MCP upload and the 256 MiB ticket upload. Before those
+tests it runs the documented upgrade command on the running stack and checks
+that the Caddy container was replaced. Superseded
 pull-request runs are cancelled; runs for commits on `main` and for tags always
 finish.
 

@@ -1,6 +1,6 @@
 # Agent Fileserver: Caddy + MCP service. Configure via .env (copy .env.example).
-#   docker compose up -d --build                          # proxy mode (default, e.g. exe.dev)
-#   docker compose -f compose.yaml -f compose.direct.yaml up -d --build   # direct HTTPS
+#   docker compose up -d --build --wait --force-recreate   # proxy mode (default, e.g. exe.dev)
+#   docker compose -f compose.yaml -f compose.direct.yaml up -d --build --wait --force-recreate   # direct HTTPS
 #   docker compose run --rm admin token create --label NAME --account owner --days 0  # owner key admin
 name: agent-fileserver
 
@@ -54,6 +54,8 @@ services:
         VERSION: ${FSERVER_VERSION:-dev}
     image: agent-fileserver:local
     network_mode: none
+    # Let requests in progress finish when the container is stopped or recreated.
+    stop_grace_period: 30s
     environment:
       <<: *service-env
       # Go GC target (not a container limit): return memory after large uploads.

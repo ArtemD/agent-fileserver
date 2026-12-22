@@ -27,7 +27,8 @@ cp .env.example .env    # then edit
 | `FSERVER_LOG_DIR` | Host directory for the access log (`./logs`) |
 | `FSERVER_VERSION` | Build-time only, not needed in `.env`. Version stamped into the image, shown by `server_info` and MCP; defaults to `dev` |
 | `FSERVER_NAMESPACE` | Optional label shown by `server_info` |
-| `FSERVER_EDGE_SUBNET`, `FSERVER_TRUSTED_PROXIES` | Only if `172.30.53.0/24` clashes on this host; keep in sync |
+| `FSERVER_EDGE_SUBNET`, `FSERVER_EDGE_GATEWAY` | Only if `172.30.53.0/24` clashes on this host; the gateway (default `172.30.53.1`) must be inside the subnet. Caddy trusts that address as the proxy-mode frontend |
+| `FSERVER_EDGE_SUBNET6` | Only if the IPv6 subnet `fd53:ac1e:3500::/64` clashes on this host |
 | `FSERVER_MAX_UPLOAD_BYTES` | Optional. Largest `begin_upload` upload in bytes. Also Caddy's body cap on `/_upload` |
 | `FSERVER_MAX_EXTRACT_BYTES` | Optional. Largest total unpacked size of an uploaded archive in bytes |
 | `FSERVER_MAX_ENTRIES` | Optional. Most files and directories in an uploaded archive (ZIP is limited to 65,534 anyway) |
@@ -56,7 +57,7 @@ body size or time, and then the upload fails before it reaches Caddy.
 **Proxy mode** (default):
 
 ```sh
-FSERVER_VERSION=$(git describe --tags --always --dirty) docker compose up -d --build --wait
+FSERVER_VERSION=$(git describe --tags --always --dirty) docker compose up -d --build --wait --force-recreate
 ```
 
 Caddy listens on `FSERVER_LISTEN` with plain HTTP. Every connection to that port
@@ -67,8 +68,17 @@ frontend runs on the same host, or firewall it to the frontend's address.
 **Direct mode** (Caddy obtains and renews certificates itself):
 
 ```sh
-FSERVER_VERSION=$(git describe --tags --always --dirty) docker compose -f compose.yaml -f compose.direct.yaml up -d --build --wait
+FSERVER_VERSION=$(git describe --tags --always --dirty) docker compose -f compose.yaml -f compose.direct.yaml up -d --build --wait --force-recreate
 ```
+
+In direct mode every `docker compose up` needs both `-f` files, including the
+commands on this page that show none. Without them Compose switches the stack
+to proxy mode. Setting `COMPOSE_FILE` in `.env` adds them for you.
+
+`--force-recreate` replaces the containers even if only a mounted Caddyfile
+changed, which Caddy does not reload by itself. Recreating drops upload tickets
+and confirmations that are still pending. Requests to the service get about 15
+seconds to finish and visitors' downloads about 10; longer ones are cut off.
 
 ## exe.dev
 
@@ -84,7 +94,9 @@ ssh exe.dev share set-public files
 `scripts/exe-dev-up.sh` enables `docker.service` at boot (exeuntu otherwise only
 socket-activates Docker, so containers would not come back after a reboot),
 writes `.env` for `https://VMNAME.exe.xyz` from exe.dev's reflection metadata,
-and starts the stack. It is safe to re-run after `git pull`. The exe.dev proxy
+and starts the stack. It is safe to re-run after checking out a newer release
+tag ([Upgrades](#upgrades)); it prints the first-key command only while no key
+exists. The exe.dev proxy
 terminates TLS and connects from the VM's loopback, which is proxy mode's default.
 Inside the VM the hostname may resolve to an internal address; test the public
 edge with `curl --resolve files.exe.xyz:443:PUBLIC_IP`. The README's **Deploy on
@@ -141,7 +153,7 @@ Claude (web and desktop; mobile shows them too) displays an interactive panel
 for some tools: a release card, a releases dashboard and an upload panel
 (`upload_from_computer`). There is nothing to enable: the panels ship inside the
 `api` image (the Dockerfile copies `ui/` for the Go embed) and are served as MCP
-resources, so a rebuild (`docker compose up -d --build --wait`) is the upgrade.
+resources, so a rebuild is the upgrade ([Upgrades](#upgrades)).
 Each user is asked once in Claude to allow the app.
 
 On an eligible Claude web account, the connected Fileserver's **Releases**
@@ -193,6 +205,7 @@ setting affects only releases published afterwards; run
 ```sh
 docker compose ps                         # health of api and caddy
 docker compose logs -f api                # MCP operations audit and expiry deletions (never secrets)
+docker compose logs -f caddy              # Caddy's own errors, keys redacted
 sudo tail -F logs/access.json             # every request, keys redacted
 ```
 
@@ -205,25 +218,37 @@ Do every upgrade, by hand or by an agent, in this order:
 2. **Read what changed:** every `CHANGELOG.md` section after the installed
    version up to the target, and every **Upgrading to …** note below for those
    versions. Notes are newest first and name their version. Do the steps of
-   each note you pass, oldest first, also when you skip versions.
+   each note you pass, oldest first, also when you skip versions. Read them
+   all before you start: some steps come before the upgrade. Coming from a
+   version before 0.10.1, do steps 0 and 1 of its note before anything stops
+   or recreates the containers, including a step of an older note.
 3. **Back up** the data directory ([Backups and restore](#backups-and-restore)).
 4. **Upgrade** to a tested release tag (not `main`):
 
    ```sh
    git fetch --tags
    git checkout vX.Y.Z
-   FSERVER_VERSION=$(git describe --tags --always --dirty) docker compose up -d --build --wait
+   FSERVER_VERSION=$(git describe --tags --always --dirty) docker compose up -d --build --wait --force-recreate
    ```
 
-   Direct mode adds `-f compose.direct.yaml`; on exe.dev run
-   `scripts/exe-dev-up.sh` instead of the last command.
+   In direct mode the last command is instead:
+
+   ```sh
+   FSERVER_VERSION=$(git describe --tags --always --dirty) docker compose -f compose.yaml -f compose.direct.yaml up -d --build --wait --force-recreate
+   ```
+
+   On exe.dev run `scripts/exe-dev-up.sh` instead of the last command.
+   Recreating the containers drops pending upload tickets and confirmations:
+   clients ask for new ones.
 5. **Do the notes' steps** that come after the upgrade.
 6. **Verify:** `docker compose ps` shows both services healthy, `server_info`
    reports the new `version`, `token list` still lists your keys, and
    `python3 tests/mcp_live.py` passes. It works in an account of its own with a
    one-day key it revokes, so it never sees or touches your releases.
 7. **Roll back** if something is wrong: `git checkout` the previous tag and run
-   the same `up` command. If a note says the new version changed data, restore
+   the same `docker compose ... up` command, with `--force-recreate` and, in
+   direct mode, both `-f` files. Use that command on exe.dev too: the script in
+   an older tag may lack these safeguards. Read the 0.10.1 note first if you go back past it. If a note says the new version changed data, restore
    the step 3 backup as that note describes.
 
 `FSERVER_VERSION` is a build-time variable that stamps the version shown by
@@ -242,6 +267,64 @@ new domain from the first response; no migration runs and no manifest is
 rewritten. Links already handed out on the old domain keep working only while
 that hostname still reaches this server, so keep it pointed here (or redirect
 it) until those links have aged out.
+
+**Upgrading to the release with redacted container logs (0.10.1):** before
+this release, Caddy's container log (`docker compose logs caddy`) could record
+a key sent in the `X-Auth-Token` header. The access log in `logs/` and keys sent
+as `Authorization: Bearer` were redacted. Do these steps in order:
+
+0. Pause publishing clients and close `/mcp` to them until step 3 is done, for
+   example at your HTTPS frontend. Closing the port also takes published releases
+   offline; if you cannot close only `/mcp`, pausing the clients is the minimum.
+1. Before any `docker compose down` or recreation, including steps of older
+   notes, count the affected log lines. This prints only a number:
+
+   ```sh
+   docker compose logs caddy 2>&1 | grep -c '"X-Auth-Token"'
+   ```
+
+2. Zero is not proof: Docker logs rotate, and recreating a container discards
+   its log. If any client used `X-Auth-Token`, plan to replace its key whatever
+   the count. If unsure which header a client used, replace its key. If you
+   copy or ship container logs elsewhere, treat those copies as holding keys.
+3. Back up, then upgrade (steps 3 and 4 above). Then, for each key to replace:
+   1. Create a new key with a new label in the same account (`token list` shows
+      labels and accounts):
+
+      ```sh
+      umask 077; mkdir -p ~/.config/agent-fileserver
+      docker compose run --rm -T admin token create --label claude-2 --account owner --days 0 > ~/.config/agent-fileserver/claude-2.key
+      ```
+
+   2. Switch the client to the new key.
+   3. Revoke the old one: `docker compose run --rm -T admin token revoke claude`.
+   4. Check that the old key is refused. Set `OLD` to the file with the
+      old key; no output means the file is missing. It must print `401`. The URL
+      is your `FSERVER_LISTEN`, or `https://FSERVER_DOMAIN/mcp` in direct mode. The key is passed on standard
+      input, so it does not show in the process list:
+
+      ```sh
+      OLD=~/.config/agent-fileserver/claude.key
+      test -s "$OLD" && printf 'X-Auth-Token: %s\n' "$(cat "$OLD")" |
+        curl -sS -o /dev/null -w '%{http_code}\n' -H @- http://127.0.0.1:8000/mcp
+      ```
+
+   Then reopen `/mcp`.
+4. To roll back, keep the new logging settings, or stop using `X-Auth-Token`
+   before you start the old version. To keep them, check out the previous tag,
+   then take only the two Caddyfiles from this release:
+
+   ```sh
+   git checkout v0.10.0
+   git checkout v0.10.1 -- deploy/caddy/Caddyfile.proxy deploy/caddy/Caddyfile.direct
+   ```
+
+   Run the `docker compose ... up` command of the upgrade steps, on exe.dev too
+   (not the older script). Before a later `git checkout`, undo the two
+   copied files with
+   `git restore --source=HEAD --staged --worktree deploy/caddy`. Do not restore
+   an older key registry over newer revocations
+   ([Backups and restore](#backups-and-restore)).
 
 **Upgrading to the release with confirmations (0.7.0):** nothing changes on the
 server; rebuild and restart as usual, no data or key changes. For clients:
@@ -322,10 +405,19 @@ their URL and key, and nobody has to reconnect. Step by step:
    you delete the old copy with `delete_release`.
 7. Rolling back to 0.4.x works while every key is in `owner`. Once a key in
    another account exists, the older version cannot read the key registry and
-   the service does not start (it fails closed). To roll back anyway, stop the
-   stack and restore `data/credentials/` from the step 1 backup. Keys created
-   since then are gone, and releases of other accounts become manageable by
-   every key again, as before accounts.
+   the service does not start (it fails closed). Rolling back anyway needs the
+   key registry from the step 1 backup, which predates later revocations, so a
+   revoked key would work again. Reconcile them before the old version starts:
+   1. Note the revoked keys (`token list`), then stop the stack.
+   2. Keep a second backup, then restore `data/credentials/` from the step 1
+      backup, keeping ownership.
+   3. Check out the old tag, run `docker compose build`, and revoke again every
+      key revoked since that backup:
+      `docker compose run --rm -T admin token revoke LABEL`.
+   4. Start the stack.
+
+   Keys created since then are gone, and releases of other accounts become
+   manageable by every key again, as before accounts.
 
 **Upgrading to the release with panels (0.4.0):** a new tool, `upload_from_computer`,
 and three `ui://` resources appear; the server now also declares the
@@ -344,20 +436,50 @@ upgrading if you want new releases to stay forever as before.
 
 ## Backups and restore
 
-The data directory is the whole state. For a consistent copy, stop publishing
-briefly:
+The data directory (`FSERVER_DATA_DIR`, default `./data`) is the whole state.
+For a consistent copy, stop publishing briefly:
 
 ```sh
+DATA=./data   # your FSERVER_DATA_DIR
 docker compose stop api
-sudo tar -C . -czf ../agent-fileserver-backup.tgz data
+sudo tar -C "$(dirname "$DATA")" --numeric-owner -czf ../agent-fileserver-backup.tgz "$(basename "$DATA")"
 docker compose start api
 ```
 
 Keep backups private (they contain key hashes and policies); never commit them.
-Restore by extracting `data/` back in place before `docker compose up`. Missing
-or malformed policies deny access by design: **never** restore releases without
-their policies, and never serve the public directory with a different web server
-that skips the policy check, or protected releases would become public.
+
+To restore, keep publishing clients and `/mcp` closed until the checks pass:
+
+1. Note which keys are revoked now:
+   `docker compose run --rm -T admin token list`.
+2. Stop everything with `docker compose down`, and take a second backup of the
+   current data under another file name.
+3. Restore into a clean destination, keeping ownership. Do not extract over the
+   old directory, or files deleted since the backup come back mixed with newer
+   state:
+
+   ```sh
+   DATA=./data   # your FSERVER_DATA_DIR, without a trailing slash
+   sudo mv "$DATA" "$DATA.old" &&
+   sudo tar -C "$(dirname "$DATA")" --numeric-owner -xpzf ../agent-fileserver-backup.tgz
+   ```
+
+   If the move fails, for example because the directory is a mount point, nothing
+   is extracted: move its contents elsewhere first. The archive holds a directory named like the one backed up; rename it to
+   your `FSERVER_DATA_DIR` if they differ.
+4. A restored key registry can bring back revoked keys and lacks newer ones.
+   Before starting the service, compare `token list` with step 1 and revoke
+   again every key that was revoked since the backup:
+   `docker compose run --rm -T admin token revoke LABEL`.
+5. Start with the upgrade command ([Upgrades](#upgrades)), then check that both
+   services are healthy, `server_info` answers, `token list` shows the expected
+   keys, your releases are listed and a protected release still asks for its
+   password. Then reopen, and delete `$DATA.old` once you no longer need it.
+
+Missing or malformed policies deny access by design: **never** restore releases
+without their policies, and never serve the public directory with a different
+web server that skips the policy check, or protected releases would become
+public.
 
 To move an existing installation, copy the data directory with ownership
 preserved (`sudo rsync -a`) or re-own it to UID 10001 afterwards. To set up

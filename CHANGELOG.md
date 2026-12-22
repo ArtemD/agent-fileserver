@@ -10,6 +10,8 @@ Each release on GitHub also lists every commit and the issues it closed.
 
 ## [Unreleased]
 
+## [0.10.1] - 2026-12-22
+
 ### Added
 
 - Link product goals and priorities to issues and preview versioned changelog
@@ -22,6 +24,27 @@ Each release on GitHub also lists every commit and the issues it closed.
 - Check the README and MCP tables against the server and share verification
   commands between developers and CI. The README now links to the full upgrade
   procedure instead of a partial command sequence. [#76](https://github.com/ArtemD/agent-fileserver/issues/76)
+
+### Fixed
+
+- Upgrades now recreate the containers, so changes to the mounted Caddy
+  configuration take effect. Before, Caddy could keep running with the old one.
+  Operators: use `--force-recreate`, as shown in
+  [Upgrades](docs/INSTALL.md#upgrades) (GHSA-p86q-vcf4-fjhh).
+- Backup, restore and rollback instructions keep revoked keys revoked and cover a
+  custom data directory (GHSA-p86q-vcf4-fjhh).
+
+### Security
+
+- Caddy's container log no longer records a management key sent in the
+  `X-Auth-Token` header. The access log and `Authorization: Bearer` keys were
+  already redacted. Operators: pause clients, check the old log before the
+  containers are recreated, and replace keys that were sent in `X-Auth-Token`;
+  follow [Upgrades](docs/INSTALL.md#upgrades) (GHSA-p86q-vcf4-fjhh).
+- ZIP uploads are refused when the directory the entry limit was checked against
+  is not the one the archive reader would use. Such a file could use far more
+  memory than the limit allows before it was refused
+  (GHSA-7hp5-gf3w-m27w).
 
 ## [0.10.0] - 2026-12-21
 
@@ -329,7 +352,8 @@ Each release on GitHub also lists every commit and the issues it closed.
   passwords, per-agent keys administered from the host, and hardened
   containers.
 
-[Unreleased]: https://github.com/ArtemD/agent-fileserver/compare/v0.10.0...HEAD
+[Unreleased]: https://github.com/ArtemD/agent-fileserver/compare/v0.10.1...HEAD
+[0.10.1]: https://github.com/ArtemD/agent-fileserver/compare/v0.10.0...v0.10.1
 [0.10.0]: https://github.com/ArtemD/agent-fileserver/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/ArtemD/agent-fileserver/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/ArtemD/agent-fileserver/compare/v0.7.1...v0.8.0

@@ -45,25 +45,25 @@ func zipDirectory(r io.ReaderAt, size int64, maxEntries int) (int64, []int64, er
 	if size < 22 {
 		return 0, nil, errUnsafeArchive
 	}
-	n := min(size, 22+65535)
+	n := min(size, 20+22+65535) // room for a ZIP64 locator before the record
 	tail := make([]byte, int(n))
 	if _, err := r.ReadAt(tail, size-n); err != nil {
 		return 0, nil, err
 	}
-	e := -1
-	for i := len(tail) - 22; i >= 0; i-- {
-		if string(tail[i:i+4]) == "PK\x05\x06" && i+22+int(zipLE.Uint16(tail[i+20:])) == len(tail) {
-			e = i
-			break
-		}
-	}
-	if e < 0 {
+	// The directory checked here must be the one archive/zip parses. It takes
+	// the last signature with room for a record, so never fall back to an
+	// earlier one. A ZIP64 locator in front of it can make archive/zip replace
+	// the record's values (Go 1.26 does for a 65535-byte directory).
+	e := bytes.LastIndex(tail[:len(tail)-18], []byte("PK\x05\x06"))
+	if e < 0 || e+22+int(zipLE.Uint16(tail[e+20:])) != len(tail) ||
+		e >= 20 && string(tail[e-20:e-16]) == "PK\x06\x07" {
 		return 0, nil, errUnsafeArchive
 	}
 	end := tail[e:]
 	count := int(zipLE.Uint16(end[10:]))
 	if zipLE.Uint16(end[4:]) != 0 || zipLE.Uint16(end[6:]) != 0 ||
-		int(zipLE.Uint16(end[8:])) != count || count == 65535 {
+		int(zipLE.Uint16(end[8:])) != count || count == 65535 ||
+		zipLE.Uint32(end[12:]) == ^uint32(0) || zipLE.Uint32(end[16:]) == ^uint32(0) {
 		return 0, nil, errUnsafeArchive
 	}
 	if count > maxEntries {

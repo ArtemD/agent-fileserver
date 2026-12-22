@@ -44,8 +44,8 @@ cd agent-fileserver
 git checkout "$(git describe --tags --abbrev=0)"   # latest release; skip to run main
 cp .env.example .env          # set FSERVER_DOMAIN (and FSERVER_MODE)
 export FSERVER_VERSION=$(git describe --tags --always --dirty)   # version shown by server_info
-docker compose up -d --build --wait                                   # proxy mode
-docker compose -f compose.yaml -f compose.direct.yaml up -d --build --wait   # or direct HTTPS
+docker compose up -d --build --wait --force-recreate   # proxy mode
+docker compose -f compose.yaml -f compose.direct.yaml up -d --build --wait --force-recreate   # or direct HTTPS
 ```
 
 **On exe.dev**, one command on a fresh VM does it all (Docker at boot, `.env`
@@ -109,7 +109,7 @@ must carry the key in **one** of these headers:
 | `X-Auth-Token: YOUR_KEY` | Your client reserves Authorization for OAuth (Claude's connector dialog) |
 
 If an `Authorization` header is present it always wins; `X-Auth-Token` is used
-only without it. Both are redacted from access logs. There is no OAuth.
+only without it. Both are redacted from Caddy's access and container logs. There is no OAuth.
 
 Clients that support MCP Skills can load the optional [publishing skill](docs/MCP.md#publishing-skill)
 for help choosing a publish tool, retrying safely, and reporting when the link

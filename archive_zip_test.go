@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"hash/crc32"
 	"io"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"strings"
@@ -535,5 +536,204 @@ func TestZIPCancellationAndExistingLinks(t *testing.T) {
 	}
 	if entries, err := os.ReadDir(outside); err != nil || len(entries) != 0 {
 		t.Fatal("followed preexisting link", entries, err)
+	}
+}
+
+// hiddenDirectory returns n minimal central directory records.
+func hiddenDirectory(n int) []byte {
+	h := make([]byte, 47)
+	copy(h, "PK\x01\x02")
+	h[28], h[46] = 1, 'x'
+	return bytes.Repeat(h, n)
+}
+
+// endRecord returns a single-disk end of central directory record.
+func endRecord(count int, size, offset uint32, comment int) []byte {
+	e := make([]byte, 22)
+	copy(e, "PK\x05\x06")
+	zipLE.PutUint16(e[8:], uint16(count))
+	zipLE.PutUint16(e[10:], uint16(count))
+	zipLE.PutUint32(e[12:], size)
+	zipLE.PutUint32(e[16:], offset)
+	zipLE.PutUint16(e[20:], uint16(comment))
+	return e
+}
+
+// withComment replaces the empty archive comment of b.
+func withComment(b, comment []byte) []byte {
+	b = append(bytes.Clone(b), comment...)
+	zipLE.PutUint16(b[len(b)-len(comment)-2:], uint16(len(comment)))
+	return b
+}
+
+const hiddenEntries, hiddenLimit = 8, 3
+
+// hiddenZIP has one real entry whose stored data is a second directory.
+func hiddenZIP(t *testing.T) (b []byte, start, size uint32) {
+	hidden := hiddenDirectory(hiddenEntries)
+	b = fixtureZIP(t, zipFixture{name: "a", body: string(hidden), mode: 0644, method: zip.Store})
+	return b, uint32(bytes.Index(b, hidden)), uint32(len(hidden))
+}
+
+// requireAgreement checks that an accepted directory is the one archive/zip
+// reads. It reports whether zipDirectory accepted b.
+func requireAgreement(t *testing.T, b []byte, limit int) bool {
+	t.Helper()
+	_, offsets, err := zipDirectory(bytes.NewReader(b), int64(len(b)), limit)
+	if err != nil {
+		return false
+	}
+	z, err := zip.NewReader(bytes.NewReader(b), int64(len(b)))
+	if err != nil {
+		t.Fatalf("accepted an archive that archive/zip refuses: %v", err)
+	}
+	if len(z.File) != len(offsets) {
+		t.Fatalf("checked %d entries, archive/zip reads %d", len(offsets), len(z.File))
+	}
+	return true
+}
+
+func requireRefused(t *testing.T, b []byte) {
+	t.Helper()
+	if _, _, err := zipDirectory(bytes.NewReader(b), int64(len(b)), hiddenLimit); !errors.Is(err, errUnsafeArchive) {
+		t.Fatalf("zipDirectory: %v", err)
+	}
+}
+
+func TestZIPNestedEndRecord(t *testing.T) {
+	real, start, size := hiddenZIP(t)
+	// 1002 puts the nested record just outside the library's first 1 KiB
+	// search window; 65513 fills the largest comment.
+	for _, junk := range []int{1, 1001, 1002, 1003, 2000, 60000, 65513} {
+		t.Run(fmt.Sprint(junk), func(t *testing.T) {
+			at := uint32(len(real))
+			nested := endRecord(hiddenEntries, at-start, start, 0)
+			b := withComment(real, append(nested, make([]byte, junk)...))
+			z, err := zip.NewReader(bytes.NewReader(b), int64(len(b)))
+			if err != nil || len(z.File) != hiddenEntries || hiddenEntries*47 != size {
+				t.Fatalf("fixture: archive/zip does not read the hidden directory: %v", err)
+			}
+			requireRefused(t, b)
+		})
+	}
+}
+
+func TestZIPEndRecordComment(t *testing.T) {
+	plain := fixtureZIP(t, zipFile("index.html", "hi"))
+	for _, n := range []int{0, 7, 1002, 65535} {
+		b := withComment(plain, bytes.Repeat([]byte{'c'}, n))
+		if !requireAgreement(t, b, hiddenLimit) {
+			t.Fatalf("comment of %d bytes refused", n)
+		}
+		if _, _, err := unzipTest(t, b, archiveTestConfig()); err != nil {
+			t.Fatalf("comment of %d bytes: %v", n, err)
+		}
+	}
+	full := withComment(plain, []byte("comment"))
+	requireRefused(t, full[:len(full)-1])
+	// The last signature has a truncated comment; an earlier record must not
+	// be used instead.
+	requireRefused(t, withComment(plain, endRecord(0, 0, 0, 1)))
+}
+
+// sparseEnd is a file of zeros with the given final bytes.
+type sparseEnd struct {
+	size int64
+	tail []byte
+}
+
+func (s sparseEnd) ReadAt(p []byte, off int64) (int, error) {
+	clear(p)
+	at := s.size - int64(len(s.tail))
+	if off+int64(len(p)) > at {
+		copy(p[max(at-off, 0):], s.tail[max(off-at, 0):])
+	}
+	return len(p), nil
+}
+
+func TestZIPSentinelSizeAndOffset(t *testing.T) {
+	for name, v := range map[string][2]uint32{"offset": {0, ^uint32(0)}, "size": {^uint32(0), 0}} {
+		t.Run(name, func(t *testing.T) {
+			r := sparseEnd{size: int64(^uint32(0)) + 22, tail: endRecord(0, v[0], v[1], 0)}
+			if _, _, err := zipDirectory(r, r.size, hiddenLimit); !errors.Is(err, errUnsafeArchive) {
+				t.Fatalf("sentinel accepted: %v", err)
+			}
+		})
+	}
+}
+
+// Go before 1.27 treats a 65535-byte directory as a sign of ZIP64 and then
+// follows a locator in front of the end record.
+func TestZIPLocatorBeforeEndRecord(t *testing.T) {
+	const size = 65535
+	hidden := hiddenDirectory(hiddenEntries)
+	record := make([]byte, 56)
+	copy(record, "PK\x06\x06")
+	zipLE.PutUint64(record[24:], hiddenEntries)
+	zipLE.PutUint64(record[32:], hiddenEntries)
+	zipLE.PutUint64(record[40:], uint64(len(hidden)))
+	body := append(bytes.Clone(hidden), record...)
+	start := 30 + len("a") // local header and name precede the stored data
+	zipLE.PutUint64(body[len(hidden)+48:], uint64(start))
+	locator := make([]byte, 20)
+	copy(locator, "PK\x06\x07")
+	zipLE.PutUint64(locator[8:], uint64(start+len(hidden)))
+	zipLE.PutUint32(locator[16:], 1)
+
+	var buf bytes.Buffer
+	w := zip.NewWriter(&buf)
+	dst, err := w.CreateHeader(&zip.FileHeader{Name: "a", Method: zip.Store,
+		Comment: strings.Repeat("c", size-46-1-len(locator)) + string(locator)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dst.Write(body)
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for _, comment := range []int{0, 65535} {
+		b := withComment(buf.Bytes(), make([]byte, comment))
+		if n := zipLE.Uint32(b[len(b)-comment-10:]); n != size || !bytes.Equal(b[start:start+len(hidden)], hidden) {
+			t.Fatalf("fixture: directory size %d", n)
+		}
+		requireRefused(t, b)
+	}
+}
+
+// Whatever follows the directory, an accepted archive must be read the same way
+// by archive/zip.
+func TestZIPEndRecordAgreement(t *testing.T) {
+	real, start, _ := hiddenZIP(t)
+	rng := rand.New(rand.NewPCG(1, 2))
+	accepted := 0
+	for range 3000 {
+		var comment []byte
+		for range rng.IntN(4) {
+			switch rng.IntN(5) {
+			case 0:
+				for range rng.IntN(30) {
+					comment = append(comment, byte(rng.Uint32()))
+				}
+			case 1:
+				comment = append(comment, "PK\x05\x06"[:1+rng.IntN(4)]...)
+			case 2: // pad across the search windows, rarely
+				if rng.IntN(10) == 0 {
+					comment = append(comment, make([]byte, 900+rng.IntN(1200))...)
+				}
+			default: // a record for the hidden directory
+				at := uint32(len(real) + len(comment))
+				comment = append(comment, endRecord(hiddenEntries, at-start, start, rng.IntN(3)*rng.IntN(20))...)
+			}
+		}
+		b := withComment(real, comment)
+		if rng.IntN(5) == 0 { // wrong outer comment length
+			zipLE.PutUint16(b[len(real)-2:], uint16(max(0, len(comment)+rng.IntN(5)-2)))
+		}
+		if requireAgreement(t, b, hiddenLimit) {
+			accepted++
+		}
+	}
+	if accepted < 500 {
+		t.Fatalf("only %d generated archives accepted", accepted)
 	}
 }

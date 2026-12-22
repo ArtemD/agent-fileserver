@@ -2,7 +2,8 @@
 # One-shot setup on a fresh exe.dev VM (exeuntu image), run from the repository root:
 #   ssh exe.dev new --name files
 #   ssh files.exe.xyz 'git clone https://github.com/ArtemD/agent-fileserver.git && agent-fileserver/scripts/exe-dev-up.sh'
-# Idempotent: safe to re-run after `git pull` to rebuild and restart.
+# Idempotent: safe to re-run after checking out a release tag, to rebuild and
+# recreate the containers (docs/INSTALL.md, Upgrades).
 set -eu
 cd "$(dirname "$0")/.."
 
@@ -27,18 +28,27 @@ fi
 # Stamp the build with the release tag or commit shown by server_info.
 FSERVER_VERSION=$(git describe --tags --always --dirty 2>/dev/null || echo dev)
 export FSERVER_VERSION
-docker compose up -d --build --wait
+# --force-recreate: Caddy does not reload a changed mounted Caddyfile.
+docker compose up -d --build --wait --force-recreate
 docker compose ps
+
+# Offer the first-key command only while no key exists: repeating it would
+# empty the existing key file before the duplicate label is refused.
+if [ "$(docker compose run --rm -T admin token list 2>/dev/null)" = "[]" ]; then
+    key_step='On this VM, create an agent key into a private file:
+       umask 077; mkdir -p ~/.config/agent-fileserver
+       docker compose run --rm -T admin token create --label claude --account owner --days 0 > ~/.config/agent-fileserver/claude.key'
+else
+    key_step='Existing keys are unchanged. To add one, see README "Create an agent key".'
+fi
 
 name=$(sed -n 's/^FSERVER_DOMAIN=\(.*\)\.exe\.xyz$/\1/p' .env)
 cat <<NEXT
 
-Running. Next steps:
+Running. Next steps (skip those already done):
   1. From your own computer, publish port 8000 and make it public:
        ssh exe.dev share port ${name:-VMNAME} 8000
        ssh exe.dev share set-public ${name:-VMNAME}
-  2. On this VM, create an agent key into a private file:
-       umask 077; mkdir -p ~/.config/agent-fileserver
-       docker compose run --rm -T admin token create --label claude --account owner --days 0 > ~/.config/agent-fileserver/claude.key
+  2. $key_step
   3. Connect your MCP client (see README "Connect and authenticate").
 NEXT

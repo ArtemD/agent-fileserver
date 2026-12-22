@@ -5,6 +5,15 @@
 	admin off
 	persist_config off
 	storage file_system /data/caddy
+	# Runtime errors (stderr) log request headers, for example when a proxied
+	# response is cut. Hide the alternative key header there too; the access
+	# log in routes.caddy has its own filter.
+	log default {
+		format filter {
+			request>headers>X-Auth-Token replace REDACTED
+			wrap json
+		}
+	}
 	servers {
 		timeouts {
 			read_header 10s
