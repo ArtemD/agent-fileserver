@@ -263,7 +263,7 @@ func TestDomainNeedsAdminKey(t *testing.T) {
 	}
 	// Admin adds nothing about other accounts' releases.
 	refused(t, confirmCall(t, admin, "set_front_page", map[string]any{"token": theirs.Token}, true, nil, ""), "release not found")
-	wantCore(t, directPut(admin, "front-page", `{"token":"`+theirs.Token+`"}`, &domainApproval{settings: sha256.Sum256(nil), release: &releaseConfirmation{}}), 404, "release not found")
+	wantCore(t, directPut(admin, "front-page", `{"token":"`+theirs.Token+`"}`, &domainApproval{settings: approvalFor(t, admin, "").settings, release: &releaseConfirmation{}}), 404, "release not found")
 	if raw := mcpTool(t, admin, "release_info", map[string]any{"token": theirs.Token}, true); toolError(t, raw) != "release not found" {
 		t.Fatalf("admin sees another account: %s", raw)
 	}
@@ -507,7 +507,7 @@ func TestDomainReleaseChangesDuringConfirmation(t *testing.T) {
 	}
 	body := `{"token":"` + v.Token + `"}`
 	wantCore(t, directPut(f, "front-page", body, stale), 409, "release changed since confirmation")
-	wantCore(t, directPut(f, "front-page", body, &domainApproval{settings: sha256.Sum256(nil)}), 403, "confirmation required")
+	wantCore(t, directPut(f, "front-page", body, &domainApproval{settings: approvalFor(t, f, "").settings}), 403, "confirmation required")
 
 	state = domainAsk(t, f, "set_front_page", args).RequestState
 	stale = approvalFor(t, f, v.Token)
@@ -633,6 +633,27 @@ func TestDomainConcurrentChanges(t *testing.T) {
 	if _, domain := serverDomain(t, f); !domain.Favicon.Set || domain.FrontPage.URL != "https://a.example/" {
 		t.Fatalf("a change was lost: %+v", domain)
 	}
+	// An accepted answer is spent, also when the settings return to what they were.
+	off := map[string]any{"off": true}
+	domainAccept(t, f, "set_front_page", off, domainAsk(t, f, "set_front_page", off).RequestState)
+	before, err := os.ReadFile(f.a.s.domainPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	state := domainAsk(t, f, "set_front_page", front).RequestState
+	spent := approvalFor(t, f, "")
+	if done := domainAccept(t, f, "set_front_page", front, state); done.IsError || done.ResultType != "complete" {
+		t.Fatalf("front page: %s", done.Raw)
+	}
+	domainAccept(t, f, "set_front_page", off, domainAsk(t, f, "set_front_page", off).RequestState)
+	if after, err := os.ReadFile(f.a.s.domainPath()); err != nil || !bytes.Equal(before, after) {
+		t.Fatalf("the settings did not return to the same content: %v", err)
+	}
+	if again := domainAccept(t, f, "set_front_page", front, state); again.ResultType != "input_required" {
+		t.Fatalf("a spent answer was accepted: %s", again.Raw)
+	}
+	wantCore(t, directPut(f, "front-page", `{"url":"https://a.example/"}`, spent), 409, "domain settings changed since confirmation")
+	wantNotFound(t, f, "/_internal/front-page")
 	// Writes approved against the same settings: exactly one is saved.
 	approval := approvalFor(t, f, "")
 	codes := make([]int, 8)
@@ -730,8 +751,13 @@ func TestDomainFaviconRefusals(t *testing.T) {
 	binary.BigEndian.PutUint32(huge[29:], crc32.ChecksumIEEE(huge[12:29]))
 	oversized := append(bytes.Clone(valid), make([]byte, faviconMaxBytes+1-len(valid))...)
 	encode := base64.StdEncoding.EncodeToString
+	// The PNG size differs between Go versions; this length always needs padding.
+	padded := encode(append(bytes.Clone(valid), make([]byte, 3-(len(valid)+2)%3)...))
+	if !strings.HasSuffix(padded, "=") {
+		t.Fatal("the unpadded case needs padding to remove")
+	}
 	for name, content := range map[string]string{
-		"empty": "", "not base64": "!!!", "unpadded": strings.TrimRight(encode(append(bytes.Clone(valid), 0)), "="), "not a PNG": encode([]byte("<svg/>")),
+		"empty": "", "not base64": "!!!", "unpadded": strings.TrimRight(padded, "="), "not a PNG": encode([]byte("<svg/>")),
 		"ICO": encode([]byte{0, 0, 1, 0, 1, 0, 16, 16}), "truncated": encode(valid[:len(valid)-20]), "header only": encode(valid[:33]),
 		"corrupt": encode(corrupt), "huge dimensions": encode(huge), "too wide": encode(pngBytes(t, faviconMaxSide+1, 1)),
 		"too tall": encode(pngBytes(t, 1, faviconMaxSide+1)), "too large": encode(oversized), "much too large": strings.Repeat("A", 200000),
@@ -857,7 +883,23 @@ func TestDomainWriteFailures(t *testing.T) {
 	if _, domain := serverDomain(t, f); domain.FrontPage.URL != "https://b.example/" {
 		t.Fatalf("report %+v", domain)
 	}
-	// A directory in the way of the file: nothing is saved.
+	// The file cannot be written: the old settings stay.
+	if os.Getuid() != 0 {
+		f.a.s.syncDir = func(p string) error { // runs just before the write
+			if p == f.a.s.root {
+				return os.Chmod(f.a.s.domainDir(), 0500)
+			}
+			return syncDir(p)
+		}
+		refused(t, set("https://c.example/"), "could not save domain settings")
+		if _, domain := serverDomain(t, f); domain.FrontPage.URL != "https://b.example/" {
+			t.Fatalf("report %+v", domain)
+		}
+		if err := os.Chmod(f.a.s.domainDir(), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A directory in the way of the file: damaged, so changes are refused.
 	f.a.s.syncDir = syncDir
 	if err := os.Remove(f.a.s.domainPath()); err != nil {
 		t.Fatal(err)

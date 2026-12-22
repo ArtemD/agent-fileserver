@@ -767,12 +767,13 @@ elicitation need it; in Claude a delete from the dashboard is confirmed twice.
   refused with `confirmation required`, never let through.
 - The state binds the key, the tool, the complete arguments, the current domain
   settings and, for a `token`, the release snapshot. If either changed when the
-  reply arrives, the server asks again. A change between acceptance and the
+  reply arrives, even if it was changed back, the server asks again. A change between acceptance and the
   write returns `domain settings changed since confirmation` or `release changed
   since confirmation` and changes nothing.
 - Setting what is already set asks too.
 
-The prompt shows the full address or release link and what `/` does now. This
+The prompt shows the full address or release link and what `/` does now, or the
+icon's size and SHA-256. This
 protects people using an honest client; someone who holds an admin key can
 answer the form themselves.
 

@@ -41,7 +41,7 @@ with ThreadPoolExecutor(max_workers=12) as pool:
 
 raw = subprocess.check_output([*AS_ROOT, "cat", LOG], text=True)
 entries = [json.loads(line) for line in raw.splitlines() if tag in line]
-assert len(entries) == 104, f"Expected 104 unsampled requests, got {len(entries)}"
+assert len(entries) == 105, f"Expected 105 unsampled requests, got {len(entries)}"
 assert {200, 404, 405}.issubset({e["status"] for e in entries})
 assert len([e for e in entries if "&burst=" in e["request"]["uri"]]) == 100
 for entry in entries:

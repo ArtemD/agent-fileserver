@@ -385,8 +385,8 @@ func (a *apiServer) domainPrompt(c domainChange, v domainTarget) (message, check
 			return fmt.Sprintf("Remove the icon at %sfavicon.ico? Releases that name no icon of their own, of every account, then show the browser's default. %s",
 				root, current), "Yes, change the icon"
 		}
-		return fmt.Sprintf("Serve this PNG (%d by %d pixels, %d bytes) at %sfavicon.ico? It applies to every release on the domain that names no icon of its own, including releases of other accounts. %s",
-			c.width, c.height, len(c.png), root, current), "Yes, change the icon"
+		return fmt.Sprintf("Serve this PNG (%d by %d pixels, %d bytes, SHA-256 %x) at %sfavicon.ico? It applies to every release on the domain that names no icon of its own, including releases of other accounts. %s",
+			c.width, c.height, len(c.png), sha256.Sum256(c.png), root, current), "Yes, change the icon"
 	}
 	current := "Now " + root + " answers Not Found."
 	switch {

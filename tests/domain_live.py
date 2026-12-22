@@ -64,20 +64,20 @@ def request(path, method="GET", headers=(), password=None):
     """Return status, headers and body. The target is sent as written."""
     with tempfile.TemporaryDirectory(prefix="fserver-domain-") as folder:
         out, body = Path(folder) / "headers", Path(folder) / "body"
-        sent = Path(folder) / "sent"
         lines = list(headers)
         if password is not None:
             lines.append("Authorization: Basic " + base64.b64encode(("viewer:" + password).encode()).decode())
-        sent.write_text("".join(line + "\n" for line in lines))
         body.write_bytes(b"")
         command = ["curl", "-q", "--silent", "--show-error", "--path-as-is", "--max-time", "20",
                    # curl waits for a body after --request HEAD; --head does not.
                    *(["--head"] if method == "HEAD" else ["--request", method]),
-                   "--header", "@" + str(sent), "--dump-header", str(out), "--output", str(body),
+                   "--header", "@-", "--dump-header", str(out), "--output", str(body),
                    "--write-out", "%{http_code}"]
         if RESOLVE:
             command += ["--resolve", RESOLVE]
-        result = subprocess.run([*command, BASE + path], capture_output=True, text=True, timeout=30)
+        # Headers go through a pipe: a password is in no file or argument.
+        result = subprocess.run([*command, BASE + path], input="".join(line + "\n" for line in lines),
+                                capture_output=True, text=True, timeout=30)
         check(result.returncode == 0, "request failed")
         parsed = {}
         for line in out.read_text(errors="replace").splitlines():

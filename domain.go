@@ -10,6 +10,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -273,6 +274,11 @@ func (s *store) readDomain() (domainSettings, [sha256.Size]byte, error) {
 // of the default account, readable policy, not expired and with something to
 // serve at its link. The caller holds the store lock.
 func (s *store) frontRelease(token string, now time.Time) (manifest, accessPolicy, error) {
+	// The token names files below. The second test is implied by the first; it
+	// is spelled out because code scanning recognises it.
+	if !validToken(token) || strings.Contains(token, "..") {
+		return manifest{}, accessPolicy{}, errFrontGone
+	}
 	m, err := s.activeManifest(token)
 	if err != nil || m.account() != defaultAccount || m.expired(now) {
 		return manifest{}, accessPolicy{}, errFrontGone
@@ -312,7 +318,7 @@ type domainReport struct {
 
 // frontPage says what `/` does with these settings: the report, and the
 // Location it redirects to, empty when it answers Not Found. The caller holds
-// the store lock.
+// the store lock if the front page is a release.
 func (s *store) frontPage(d domainSettings, ownHost string, now time.Time) (frontPageReport, string) {
 	r := frontPageReport{Kind: "off", Status: "off"}
 	target := ""
@@ -382,6 +388,14 @@ type domainTarget struct {
 	snapshot  *releaseConfirmation
 }
 
+// domainState is what an approval is bound to: the settings file and the number
+// of writes since the start. Content alone would let an accepted answer be sent
+// again once later changes bring the same settings back. Approvals do not
+// outlive the process (confirmSecret), so the count need not either.
+func (a *apiServer) domainState(file [sha256.Size]byte) [sha256.Size]byte {
+	return sha256.Sum256(binary.BigEndian.AppendUint64(file[:], a.domainWrites.Load()))
+}
+
 func (a *apiServer) domainTarget(token string) (t domainTarget, err error) {
 	unlock, err := a.s.lock()
 	if err != nil {
@@ -391,6 +405,7 @@ func (a *apiServer) domainTarget(token string) (t domainTarget, err error) {
 	if t.settings, t.digest, err = a.s.readDomain(); err != nil {
 		return t, err
 	}
+	t.digest = a.domainState(t.digest)
 	now := time.Now()
 	t.now, _ = a.s.frontPage(t.settings, a.ownHost, now)
 	if token == "" {
@@ -439,7 +454,7 @@ func (a *apiServer) writeDomain(c domainChange, approval *domainApproval) (out d
 	if err != nil {
 		return out, err
 	}
-	if digest != approval.settings {
+	if a.domainState(digest) != approval.settings {
 		return out, errDomainChanged
 	}
 	now := time.Now()
@@ -468,6 +483,7 @@ func (a *apiServer) writeDomain(c domainChange, approval *domainApproval) (out d
 	if err = s.syncDir(s.root); err != nil {
 		return out, errDomainUnsaved
 	}
+	a.domainWrites.Add(1)
 	if err = writePrivateJSON(s.domainPath(), next); err != nil {
 		// The failure may have come after the rename.
 		if on, _, e := s.readDomain(); e == nil && reflect.DeepEqual(on, next) {
@@ -534,7 +550,8 @@ func (a *apiServer) setDomain(w http.ResponseWriter, r *http.Request, id string,
 	apiJSON(w, 200, out)
 }
 
-// visitorSettings reads the settings for a visitor. Damaged ones turn both
+// visitorSettings reads the settings for a visitor, without the publisher lock:
+// the file is replaced atomically, and browsers ask often. Damaged ones turn both
 // settings off and are logged once, until they can be read again.
 func (a *apiServer) visitorSettings() (domainSettings, bool) {
 	d, _, err := a.s.readDomain()
@@ -562,12 +579,14 @@ func (a *apiServer) serveFrontPage(w http.ResponseWriter, r *http.Request, id st
 		return
 	}
 	target := ""
-	// Settings and release are read together, as authorize reads a release.
-	if unlock, err := a.s.lockContext(r.Context()); err == nil {
-		if d, ok := a.visitorSettings(); ok {
+	if d, ok := a.visitorSettings(); ok && d.FrontToken == "" {
+		_, target = a.s.frontPage(d, a.ownHost, time.Now())
+	} else if ok {
+		// Only a release needs the publisher lock, as in authorize.
+		if unlock, err := a.s.lockContext(r.Context()); err == nil {
 			_, target = a.s.frontPage(d, a.ownHost, time.Now())
+			unlock()
 		}
-		unlock()
 	}
 	if target == "" {
 		visitorNotFound(w)
@@ -583,14 +602,9 @@ func (a *apiServer) serveFavicon(w http.ResponseWriter, r *http.Request, id stri
 		methodError(w, id, "GET, HEAD")
 		return
 	}
-	var icon []byte
-	if unlock, err := a.s.lockContext(r.Context()); err == nil {
-		if d, ok := a.visitorSettings(); ok {
-			icon = d.Favicon
-		}
-		unlock()
-	}
-	if icon == nil {
+	d, ok := a.visitorSettings()
+	icon := d.Favicon
+	if !ok || icon == nil {
 		visitorNotFound(w)
 		return
 	}

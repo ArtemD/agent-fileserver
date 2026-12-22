@@ -22,6 +22,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 	"unicode"
@@ -97,6 +98,9 @@ type apiServer struct {
 	persistReplay func(string, apiReplay) (bool, error)
 	// keyActive is tokens.Active; tests replace it to revoke between checks.
 	keyActive func(id string, now time.Time) bool
+	// domainWrites counts attempted writes of the domain settings, so that an
+	// approval is spent by any change, even one that is later undone.
+	domainWrites atomic.Uint64
 	// reported holds the damaged records a listing has already logged.
 	reported sync.Map
 }
