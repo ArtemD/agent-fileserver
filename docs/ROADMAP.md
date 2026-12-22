@@ -17,6 +17,11 @@ confirm a fix on macOS.
 | M3 · Reviewed delivery | Require a current PR, independent review record and passing checks | [#78](https://github.com/ArtemD/agent-fileserver/issues/78) |
 | M4 · Product direction | Record product goals and preview release notes before changing them | [#79](https://github.com/ArtemD/agent-fileserver/issues/79) |
 
+## Ideas
+
+[Logged ideas](https://github.com/ArtemD/agent-fileserver/issues?q=is%3Aissue+is%3Aopen+label%3Aidea)
+are not priorities. One moves to this page only when the owner chooses it.
+
 ## How to maintain this page
 
 The owner chooses priorities. The maintaining agent updates this page in the

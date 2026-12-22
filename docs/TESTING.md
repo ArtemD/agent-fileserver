@@ -62,7 +62,9 @@ grouping changes. Every edit in `deploy/caddy/` needs a new digest in the script
 check first that it adds no route. A Caddy update must change every file that
 names the image tag. `python3 -B scripts/test_check_consistency.py` puts such
 faults into temporary copies and requires each to be refused. It also fails if a secret, binary,
-large file or git-ignored file is tracked, a workflow lacks a README badge, a
+large file or git-ignored file is tracked, an issue form loses its
+public-repository check, AGENTS.md does not link the idea workflow, a workflow
+lacks a README badge, a
 script, hook or workflow is not described in AGENTS.md, or a Markdown link points
 to a missing file.
 
@@ -71,7 +73,8 @@ issue (`Fixes #N`/`Refs #N`), has a well-formed message and GitHub noreply email
 and changes docs whenever it changes code (including `ui/` and `skills/`),
 deployment, scripts or CI (or says
 `Docs: unchanged, <reason>`). With `--verify-issues` it also asks GitHub that each
-issue exists and fills a form's required fields. It needs `gh` with REST access
+issue exists, fills the required fields of the bug or change form and is not
+still labelled `idea`. It needs `gh` with REST access
 only: the repository comes from `GITHUB_REPOSITORY` or from
 `gh api 'repos/{owner}/{repo}'` (not `gh repo view`, which needs GraphQL). The
 `commit-msg` and `pre-push` hooks in `.githooks/` run it locally; `--self-test`
@@ -450,8 +453,8 @@ owner consent for the scope listed in AGENTS.md before implementation.
 3. Preview with `python3 -B scripts/pr_flow.py land NUMBER FULL_SHA`. Add
    `--owner-approved` for an explicitly approved consequential change, including
    sensitive paths: CI, guards, scripts, dependencies, deployment, the agent
-   and security instructions, every root `.go` file (tests too), `ui/` and
-   `skills/`, under either name of a renamed file.
+   and security instructions (`.claude/` too), every root `.go` file (tests
+   too), `ui/` and `skills/`, under either name of a renamed file.
    This is a minimum path check, not a substitute for scope review. Split PRs
    above 100 files. Do not use the flag just because the command stopped.
 4. After the preview passes, repeat with `--opus-passed`. **This publishes a
