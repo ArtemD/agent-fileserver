@@ -20,7 +20,8 @@ answer:
 - look at the code or docs that decide how it works today.
 
 If it already exists or was rejected before, say so with the link. Offer to
-add to that issue instead of opening a second one.
+add a comment to that issue instead of opening a second one. A comment is public
+too: check it for private data and get a yes to its exact text first.
 
 Send no part of the idea to a web search or another service unless the owner
 agrees: it is private until published.
@@ -107,11 +108,11 @@ only in this conversation and offer to save it to a file outside the checkout.
 
 - **List:** `gh issue list --label idea`.
 - **Drop:** when the owner decides against it, close with a comment that gives
-  the reason: `gh issue close N --reason "not planned" --comment "WHY"`. Show the
-  comment first; it is public too.
+  the reason: `gh issue close N --reason "not planned" --comment "WHY"`. The
+  comment is public too: show it and wait for a yes to its exact text.
 - **Build:** only when the owner chooses to. Rewrite the same issue to the
-  sections of `.github/ISSUE_TEMPLATE/change.yml`, keep the reasoning, and show
-  the text for approval. Then run
-  `gh issue edit N --body-file FILE --remove-label idea --add-label enhancement`
+  sections of `.github/ISSUE_TEMPLATE/change.yml`, keep the reasoning and repeat
+  the privacy check from step 4. Show the title and text and wait for a yes. Then run
+  `gh issue edit N --title "TITLE" --body-file FILE --remove-label idea --add-label enhancement`
   and follow "Git" in `AGENTS.md`. Until then the commit guard refuses commits
   that reference it.
