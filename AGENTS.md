@@ -10,10 +10,12 @@ planning. Update them when direction or priorities change. An issue holds the
 acceptance criteria and evidence; never commit private planning notes.
 
 Agent Fileserver: a single-owner static file publisher, split into accounts
-(each key manages only its account's releases), whose **only management
+(each key manages only its account's releases; admin keys also set the domain's
+front page and favicon), whose **only management
 interface is remote MCP** (`/mcp`, Streamable HTTP, stateless). It runs **only
 as Docker Compose**: an official Caddy container serves release bytes and routes
-`/mcp` and the ticket-only `PUT /_upload` over a Unix socket to the Go service
+`/mcp`, the ticket-only `PUT /_upload` and the public `GET`/`HEAD` of exactly `/`
+and `/favicon.ico` over a Unix socket to the Go service
 container, which has no network and calls the shared release core in-process.
 An optional `geoip` compose service (`geoip-update`, the same image) downloads the
 DB-IP Lite country database from one constant address.
@@ -24,7 +26,7 @@ MCP Apps (Claude) render tool results as panels in the chat; the panels are
 static `ui://` MCP resources embedded in the binary, not pages the server hosts
 and not a management API. The `admin` compose
 service only administers keys (`token create|list|revoke`) and the account
-each key belongs to.
+and level (`user` or `admin`) of each key.
 
 ## Commands
 
@@ -78,14 +80,18 @@ an already running disposable test stack. Never set that flag on an install host
 | `geoip_update.go` | `geoip-update` command: downloads the DB-IP Lite database from one constant address and installs it |
 | `testdata/country.mmdb` | Tiny synthetic country database for Go tests, written by `tests/geoip_fixture.py` |
 | `tests/geoip_fixture.py` | Write the synthetic country database, or check that the committed one is current |
-| `publish.go`, `archive*.go`, `security.go` | Publisher (new release and in-place update), archive extraction, keys, policies |
-| `confirm.go` | Human confirmation of deletes, password removal and updates in place (MCP 2026-07-28 elicitation, signed `requestState`) |
+| `publish.go`, `archive*.go`, `security.go` | Publisher (new release and in-place update), archive extraction, keys and their levels, policies |
+| `domain.go` | Domain settings: front page and favicon, their validation, private storage, write and public answers |
+| `confirm.go` | Human confirmation of deletes, password removal, updates in place and (mandatory) domain settings (MCP 2026-07-28 elicitation, signed `requestState`) |
 | `errors.go` | Error responses: stable error strings plus a next-step `hint` for every one |
 | `skills.go`, `skills/publish-release/SKILL.md` | Optional publishing workflow served as a static Markdown resource over MCP Skills |
 | `ui.go` | MCP Apps: embeds `ui/`, links tools to panels with `_meta.ui`, registers the `ui://agent-fileserver/*` resources |
 | `ui/` | Panel sources: `release.html`, `releases.html`, `upload.html`, shared `bridge.js` (MCP Apps client) and `base.css`; inlined at start |
-| `authorization_revision_test.go`, `download_snapshot_test.go`, `caddy_log_test.go`, `client_ip_test.go`, `visits_caddy_test.go` | Real-Caddy authorization race, bounded download snapshot, log redaction, client address header and visit counting regressions; set `FSERVER_TEST_CADDY_BIN` as in docs/TESTING.md |
+| `authorization_revision_test.go`, `download_snapshot_test.go`, `caddy_log_test.go`, `client_ip_test.go`, `visits_caddy_test.go`, `domain_caddy_test.go` | Real-Caddy authorization race, bounded download snapshot, log redaction, client address header, visit counting and front page and favicon routing regressions; set `FSERVER_TEST_CADDY_BIN` as in docs/TESTING.md |
 | `ui_test.go` | Go tests for the panel resources, tool metadata, composition, `upload_from_computer` and `/_upload` CORS |
+| `domain_test.go`, `key_levels_test.go` | Go tests for the domain settings and admin keys |
+| `tests/domain_live.py` | Live front page and favicon changes; only on a disposable stack |
+| `tests/registry_rollback.py` | Check that released versions still read a registry written with admin keys |
 | `tests/` | Live tests against a running stack |
 | `tests/ui_host.mjs`, `tests/ui_*.test.mjs` | Mock MCP Apps host and the browser tests of the three panels (Playwright, Chromium) |
 | `docs/` | MCP, architecture/security, install/operations, testing |
@@ -146,8 +152,9 @@ A change is not finished until **all** of these are updated in the same commit:
 
 **Always**
 - MCP stays the only management interface. New capabilities are MCP tools that
-  call the shared core in-process; Caddy routes only `/mcp` and the
-  ticket-only `PUT /_upload` (with its CORS preflight). Upload tickets are
+  call the shared core in-process; Caddy routes only `/mcp`, the
+  ticket-only `PUT /_upload` (with its CORS preflight) and the read-only
+  `GET`/`HEAD` of exactly `/` and `/favicon.ico`. Upload tickets are
   minted only by the `begin_upload` MCP tool. `/_upload` answers CORS for any
   origin because the ticket is its only credential; `/mcp` gets no CORS and
   keeps its exact `Origin` check.
@@ -166,6 +173,9 @@ A change is not finished until **all** of these are updated in the same commit:
 - Accounts stay separate: every route that names a release, and every update
   target, checks the caller's account, and another account's release is
   answered exactly like an unknown token (`release not found`).
+- Admin keys are in account `owner` and created only on the server. They add
+  only the domain settings, no access to other accounts' releases, and every
+  change needs a person's confirmation.
 - Fail closed: a missing or invalid access policy denies access; reject
   traversal, links, special files, secrets and limit violations.
 - Redact secrets: never log request bodies, passwords, uploaded content, raw MCP

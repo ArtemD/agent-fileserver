@@ -233,6 +233,7 @@ func checkPanelLinks(t *testing.T, w *httptest.ResponseRecorder) {
 		"set_expiry": uiReleaseURI, "set_password": uiReleaseURI, "remove_password": uiReleaseURI,
 		"list_releases": uiReleasesURI, "upload_from_computer": uiUploadURI,
 		"begin_upload": "", "delete_release": "", "download_release": "", "reset_password": "", "server_info": "", "list_visits": "",
+		"set_front_page": "", "set_favicon": "",
 	}
 	seen := map[string]bool{}
 	for _, tool := range list.Result.Tools {

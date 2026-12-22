@@ -10,6 +10,18 @@ Each release on GitHub also lists every commit and the issues it closed.
 
 ## [Unreleased]
 
+### Added
+
+- `Operators:` admin keys (`token create --level admin`, account `owner` only)
+  can set where the domain's `/` redirects and the icon at `/favicon.ico`, with
+  the new `set_front_page` and `set_favicon` tools. Every change needs a person's
+  confirmation. Existing keys become user keys and both settings start off.
+  Recreate the containers when upgrading; see
+  [Upgrades](docs/INSTALL.md#upgrades)
+  ([#109](https://github.com/ArtemD/agent-fileserver/issues/109)).
+- `server_info` and `token list` show each key's level, and `server_info` shows
+  the domain settings ([#109](https://github.com/ArtemD/agent-fileserver/issues/109)).
+
 ## [0.13.0] - 2026-12-22
 
 ### Added

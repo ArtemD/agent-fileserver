@@ -161,6 +161,34 @@ var errorHints = map[string]string{
 	"management operation failed":   hintServer,
 	"invalid release metadata":      hintServer,
 
+	// Domain settings.
+	"admin key required": "Only an admin key can change what the whole domain serves; server_info shows the level of this key. " +
+		"Nothing was changed, and no tool can raise it: ask the server owner to create an admin key on the server, " +
+		"or to make the change with one.",
+	"confirmation required": "This change needs a person's confirmation and nothing was changed. Call the tool from a client that " +
+		"can show a confirmation form (MCP 2026-07-28 with form elicitation) and let the user answer it. Do not work around this.",
+	"invalid set_front_page arguments": "Pass exactly one of url (an https address), token (the 22-character token of a release of account owner) " +
+		"or off set to true. Unknown fields, null and off set to false are rejected. Nothing was changed.",
+	"invalid set_favicon arguments": "Pass exactly one of content_base64 (a PNG in base64) or off set to true. Unknown fields, null and " +
+		"off set to false are rejected. Nothing was changed.",
+	"invalid front page url": "Use a public https address of at most 2048 ASCII characters with a DNS host name that has a dot " +
+		"(punycode for other scripts): no user name, password, IP address, spaces or backslashes, and every %XX complete. Nothing was changed.",
+	"front page url must not be this server": "A redirect to this server's own host would loop or bypass the release checks. " +
+		"To show a release, pass its token from list_releases instead of a url. Nothing was changed.",
+	"invalid favicon image": "content_base64 must be standard padded base64 of a complete, valid PNG of at most 64 KiB and " +
+		"512 pixels per side. SVG, ICO and other formats are refused. Resize or convert the image. Nothing was changed.",
+	"release has no page at its root": "The release link itself would answer Not Found, so it cannot be the front page. " +
+		"Publish a website with index.html at its root, or a single file, and use its token. Nothing was changed.",
+	"domain settings are damaged": "The server cannot read its domain settings, so both are off and changes are refused. " +
+		"Releases and their links work as before. Ask the server owner to restore the domain settings file from a backup " +
+		"or move it aside (see the install documentation).",
+	"domain settings changed since confirmation": "Another change was saved before the approved one ran, so nothing was changed. " +
+		"Check domain in server_info and, if the user still wants the change, call the tool again for a new confirmation.",
+	"could not save domain settings": "The server could not save the setting and nothing was changed. Check domain in server_info, " +
+		"retry once and, if it happens again, tell the server owner, quoting request_id.",
+	"domain change outcome is unknown": "The server could not make sure the setting is durably saved. Do not retry blindly: " +
+		"check domain in server_info, which shows the address, release or icon SHA-256 now in effect, and tell the server owner, quoting request_id.",
+
 	// Tool arguments.
 	"invalid tool arguments": "Check the arguments against the tool schema. Release tools take token: the 22-character token from list_releases " +
 		"or a publish result; set_password also takes password. Unknown or misspelled fields are rejected.",

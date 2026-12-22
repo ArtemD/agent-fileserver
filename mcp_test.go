@@ -91,11 +91,12 @@ func TestMCPInitializeDiscoveryAndAnnotations(t *testing.T) {
 			} `json:"tools"`
 		} `json:"result"`
 	}
-	if err := json.Unmarshal(w.Body.Bytes(), &list); err != nil || w.Code != 200 || len(list.Result.Tools) != 14 {
+	if err := json.Unmarshal(w.Body.Bytes(), &list); err != nil || w.Code != 200 || len(list.Result.Tools) != 16 {
 		t.Fatalf("tools: %d %s (%v)", w.Code, w.Body, err)
 	}
 	for _, tool := range list.Result.Tools {
-		wantOpenWorld := tool.Name == "publish_files" || tool.Name == "publish_archive" || tool.Name == "remove_password" || tool.Name == "begin_upload"
+		wantOpenWorld := tool.Name == "publish_files" || tool.Name == "publish_archive" || tool.Name == "remove_password" || tool.Name == "begin_upload" ||
+			tool.Name == "set_front_page" || tool.Name == "set_favicon"
 		if tool.Annotations.OpenWorld != wantOpenWorld || tool.InputSchema["additionalProperties"] != false {
 			t.Fatalf("unsafe schema/annotation: %+v", tool)
 		}
@@ -230,7 +231,7 @@ func TestMCPSessionless20260728(t *testing.T) {
 		} `json:"result"`
 	}
 	w = mcpPost20260728(t, f, "tools/list", "", nil, true)
-	if err := json.Unmarshal(w.Body.Bytes(), &list); err != nil || w.Code != 200 || list.Result.ResultType != "complete" || len(list.Result.Tools) != 14 {
+	if err := json.Unmarshal(w.Body.Bytes(), &list); err != nil || w.Code != 200 || list.Result.ResultType != "complete" || len(list.Result.Tools) != 16 {
 		t.Fatalf("tools/list: %d %s (%v)", w.Code, w.Body, err)
 	}
 	linked := 0
@@ -313,7 +314,7 @@ func TestMCPOfficialSDKClientAndRevocation(t *testing.T) {
 	}
 	defer session.Close()
 	tools, err := session.ListTools(ctx, nil)
-	if err != nil || len(tools.Tools) != 14 {
+	if err != nil || len(tools.Tools) != 16 {
 		t.Fatalf("SDK ListTools: %v", err)
 	}
 	result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "server_info", Arguments: map[string]any{}})

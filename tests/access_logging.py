@@ -30,6 +30,7 @@ request("/robots.txt?" + tag, extra=(
     "-H", "X-Forwarded-For: 203.0.113.99",
 ))
 request("/?" + tag)
+request("/missing?" + tag)  # always 404; "/" redirects when a front page is set
 request("/?" + tag, "PUT")
 # An upload ticket travels only in Authorization; the log must redact it.
 request("/_upload", "PUT", extra=(

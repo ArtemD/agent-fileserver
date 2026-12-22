@@ -27,6 +27,8 @@ GUIDE = {
     "reset_password": "Generate a new visitor password and return it once",
     "remove_password": "Make a protected release public",
     "delete_release": "Permanently delete a release",
+    "set_front_page": "Admin keys: choose where the domain's `/` sends visitors",
+    "set_favicon": "Admin keys: set or remove the domain's `/favicon.ico`",
 }
 
 

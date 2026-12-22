@@ -34,6 +34,9 @@ type agentIdentity struct {
 	// Account owns the releases this key publishes; keys of one account
 	// share them and never see another account's releases.
 	Account string `json:"account"`
+	// Level is levelAdmin only for a key in the default account that is
+	// listed in the admin key file, else levelUser.
+	Level string `json:"level"`
 }
 type tokenSummary struct {
 	Label     string     `json:"label"`
@@ -42,6 +45,7 @@ type tokenSummary struct {
 	ExpiresAt *time.Time `json:"expires_at,omitempty"`
 	RevokedAt *time.Time `json:"revoked_at,omitempty"`
 	Status    string     `json:"status"`
+	Level     string     `json:"level"`
 }
 type tokenRecord struct {
 	Label string `json:"label"`
@@ -57,9 +61,29 @@ type tokenRegistry struct {
 	Version int           `json:"version"`
 	Tokens  []tokenRecord `json:"tokens"`
 }
-type tokenStore struct{ path string }
+type tokenStore struct {
+	path string
+	// afterAdminWrite lets a test stop a creation between its two writes.
+	afterAdminWrite func() error
+}
+
+// adminKeys is kept beside the registry rather than in tokenRecord: older
+// versions parse the registry strictly, so a new field there would make them
+// refuse every key after a rollback.
+type adminKeys struct {
+	Version int      `json:"version"`
+	Hashes  []string `json:"hashes"`
+}
+
+const (
+	levelUser  = "user"
+	levelAdmin = "admin"
+)
 
 var errInvalidCredential = errors.New("invalid credential")
+
+// The cause is left out so that neither a path nor file content is echoed.
+var errAdminKeys = errors.New("invalid admin key file (admin-keys.json beside the token registry); restore it or move it aside")
 
 // Construction is read-only, including when the registry does not yet exist.
 // The API's mount of this path is intentionally read-only.
@@ -114,6 +138,18 @@ func storedAccount(account string) string {
 		return ""
 	}
 	return account
+}
+
+// validLevel refuses an admin key outside the default account, which would be
+// listed but never treated as admin.
+func validLevel(account, level string) error {
+	if level != levelUser && level != levelAdmin {
+		return fmt.Errorf("invalid level: use user or admin")
+	}
+	if level == levelAdmin && account != defaultAccount {
+		return fmt.Errorf("invalid level: an admin key must be in account owner")
+	}
+	return nil
 }
 
 func validLabel(label string) bool {
@@ -280,6 +316,40 @@ func (t *tokenStore) read() (tokenRegistry, error) {
 	return reg, nil
 }
 
+func (t *tokenStore) adminPath() string {
+	return filepath.Join(filepath.Dir(t.path), "admin-keys.json")
+}
+
+// readAdmins returns the listed admin key hashes; no file means no admins.
+// It never writes: the API mounts this directory read-only.
+func (t *tokenStore) readAdmins() (map[string]bool, error) {
+	var file adminKeys
+	err := readPrivateJSON(t.adminPath(), 1<<20, &file)
+	if errors.Is(err, fs.ErrNotExist) {
+		return map[string]bool{}, nil
+	}
+	if err != nil || file.Version != 1 || file.Hashes == nil || len(file.Hashes) > 10000 {
+		return nil, errAdminKeys
+	}
+	admins := make(map[string]bool, len(file.Hashes))
+	for _, h := range file.Hashes {
+		hash, e := hex.DecodeString(h)
+		if e != nil || len(hash) != sha256.Size || h != strings.ToLower(h) || admins[h] {
+			return nil, errAdminKeys
+		}
+		admins[h] = true
+	}
+	return admins, nil
+}
+
+// levelOf ignores a listed hash whose record is outside the default account.
+func levelOf(r tokenRecord, admins map[string]bool) string {
+	if accountOf(r.Account) == defaultAccount && admins[r.Hash] {
+		return levelAdmin
+	}
+	return levelUser
+}
+
 func (t *tokenStore) Authenticate(raw string, now time.Time) (agentIdentity, error) {
 	reg, err := t.read()
 	if err != nil {
@@ -287,18 +357,22 @@ func (t *tokenStore) Authenticate(raw string, now time.Time) (agentIdentity, err
 	}
 	digest := sha256.Sum256([]byte(raw))
 	var identity agentIdentity
+	var record tokenRecord
 	found := false
 	for _, r := range reg.Tokens {
 		stored, _ := hex.DecodeString(r.Hash)
 		match := subtle.ConstantTimeCompare(stored, digest[:])
 		if match == 1 && r.RevokedAt == nil && (r.ExpiresAt == nil || now.Before(*r.ExpiresAt)) {
 			identity = agentIdentity{ID: identityID(stored), Label: r.Label, Account: accountOf(r.Account)}
-			found = true
+			record, found = r, true
 		}
 	}
 	if !found {
 		return agentIdentity{}, errInvalidCredential
 	}
+	// A damaged admin key file takes away admin rights only, never the key.
+	admins, _ := t.readAdmins()
+	identity.Level = levelOf(record, admins)
 	return identity, nil
 }
 
@@ -324,24 +398,30 @@ func (t *tokenStore) Active(id string, now time.Time) bool {
 	}
 	return active
 }
-func summarizeToken(r tokenRecord, now time.Time) tokenSummary {
+func summarizeToken(r tokenRecord, level string, now time.Time) tokenSummary {
 	status := "active"
 	if r.RevokedAt != nil {
 		status = "revoked"
 	} else if r.ExpiresAt != nil && !now.Before(*r.ExpiresAt) {
 		status = "expired"
 	}
-	return tokenSummary{Label: r.Label, Account: accountOf(r.Account), CreatedAt: r.CreatedAt, ExpiresAt: r.ExpiresAt, RevokedAt: r.RevokedAt, Status: status}
+	return tokenSummary{Label: r.Label, Account: accountOf(r.Account), CreatedAt: r.CreatedAt, ExpiresAt: r.ExpiresAt, RevokedAt: r.RevokedAt, Status: status, Level: level}
 }
 func (t *tokenStore) List() ([]tokenSummary, error) {
 	reg, err := t.read()
 	if err != nil {
 		return nil, err
 	}
+	// The owner must learn of a damaged file here rather than see every key
+	// listed as a user key.
+	admins, err := t.readAdmins()
+	if err != nil {
+		return nil, err
+	}
 	out := make([]tokenSummary, 0, len(reg.Tokens))
 	now := time.Now().UTC()
 	for _, r := range reg.Tokens {
-		out = append(out, summarizeToken(r, now))
+		out = append(out, summarizeToken(r, levelOf(r, admins), now))
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Label < out[j].Label })
 	return out, nil
@@ -376,12 +456,22 @@ func (t *tokenStore) writerLock() (func(), error) {
 	}
 	return func() { _ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN); _ = f.Close() }, nil
 }
+
+// Create makes a user key.
 func (t *tokenStore) Create(label, account string, days int) (tokenSummary, string, error) {
+	return t.CreateLevel(label, account, days, levelUser)
+}
+
+// CreateLevel is the only way to make an admin key: no existing key is promoted.
+func (t *tokenStore) CreateLevel(label, account string, days int, level string) (tokenSummary, string, error) {
 	if !validLabel(label) || days < 0 || days > 365000 {
 		return tokenSummary{}, "", fmt.Errorf("invalid token label or lifetime")
 	}
 	if !validAccount(account) {
 		return tokenSummary{}, "", fmt.Errorf("invalid account: use 1 to 64 lowercase letters, digits, '.', '_' or '-', starting with a letter or digit")
+	}
+	if err := validLevel(account, level); err != nil {
+		return tokenSummary{}, "", err
 	}
 	unlock, err := t.writerLock()
 	if err != nil {
@@ -412,11 +502,41 @@ func (t *tokenStore) Create(label, account string, days int) (tokenSummary, stri
 		expiry := now.AddDate(0, 0, days)
 		r.ExpiresAt = &expiry
 	}
+	var admins []string
+	if level == levelAdmin {
+		listed, err := t.readAdmins()
+		if err != nil {
+			return tokenSummary{}, "", err
+		}
+		// Drop hashes that match no key, left by interrupted creations.
+		for _, existing := range reg.Tokens {
+			if listed[existing.Hash] {
+				admins = append(admins, existing.Hash)
+			}
+		}
+		admins = append(admins, r.Hash)
+	}
 	reg.Tokens = append(reg.Tokens, r)
+	// Refuse a full registry before the admin key file changes.
+	if err = fitsRegistry(reg, true); err != nil {
+		return tokenSummary{}, "", err
+	}
+	// The admin key file goes first: a hash without a key grants nothing,
+	// while a key written first could be left without its level.
+	if level == levelAdmin {
+		if err = writePrivateJSON(t.adminPath(), adminKeys{Version: 1, Hashes: admins}); err != nil {
+			return tokenSummary{}, "", err
+		}
+		if t.afterAdminWrite != nil {
+			if err = t.afterAdminWrite(); err != nil {
+				return tokenSummary{}, "", err
+			}
+		}
+	}
 	if err = t.write(reg, true); err != nil {
 		return tokenSummary{}, "", err
 	}
-	return summarizeToken(r, now), bearer, nil
+	return summarizeToken(r, level, now), bearer, nil
 }
 func (t *tokenStore) Revoke(label string) error {
 	unlock, err := t.writerLock()
@@ -441,9 +561,16 @@ func (t *tokenStore) Revoke(label string) error {
 	return fmt.Errorf("token label not found")
 }
 
+func (t *tokenStore) write(reg tokenRegistry, reserveRevocations bool) error {
+	if err := fitsRegistry(reg, reserveRevocations); err != nil {
+		return err
+	}
+	return writePrivateJSON(t.path, reg)
+}
+
 // Leave space for revocation timestamps when admitting new records, so filling
 // the registry cannot make an ordinary later revocation exceed the read bound.
-func (t *tokenStore) write(reg tokenRegistry, reserveRevocations bool) error {
+func fitsRegistry(reg tokenRegistry, reserveRevocations bool) error {
 	encoded, err := json.Marshal(reg)
 	if err != nil {
 		return err
@@ -459,7 +586,7 @@ func (t *tokenStore) write(reg tokenRegistry, reserveRevocations bool) error {
 	if len(encoded)+1+reserved > 4<<20 {
 		return fmt.Errorf("token registry is full")
 	}
-	return writePrivateJSON(t.path, reg)
+	return nil
 }
 
 // Private writes are durable-before-rename and atomically replace only one file.

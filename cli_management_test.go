@@ -24,6 +24,11 @@ func TestManagementTokenCLI(t *testing.T) {
 		// --account is required, so a teammate key never lands in owner by accident.
 		{"token", "create", "--label", "test", "--days", "1"},
 		{"token", "create", "--label", "test", "--account", "Bad Name", "--days", "1"},
+		// An unknown level, or an admin outside owner, is refused before any write.
+		{"token", "create", "--label", "test", "--account", "owner", "--level", "root"},
+		{"token", "create", "--label", "test", "--account", "owner", "--level", ""},
+		{"token", "create", "--label", "test", "--account", "owner", "--level", "Admin"},
+		{"token", "create", "--label", "test", "--account", "maria", "--level", "admin"},
 		{"token", "list", "unexpected"}, {"token", "revoke"},
 		{"serve"}, {"migrate-policies", "unexpected"},
 	} {
@@ -47,7 +52,7 @@ func TestManagementTokenCLI(t *testing.T) {
 		t.Fatal(err)
 	}
 	var rows []map[string]any
-	if err := json.Unmarshal(out.Bytes(), &rows); err != nil || len(rows) != 1 || rows[0]["account"] != "maria" {
+	if err := json.Unmarshal(out.Bytes(), &rows); err != nil || len(rows) != 1 || rows[0]["account"] != "maria" || rows[0]["level"] != "user" {
 		t.Fatalf("list: %s %v", out.String(), err)
 	}
 	if strings.Contains(out.String(), raw) || strings.Contains(out.String(), "hash") {
@@ -62,6 +67,32 @@ func TestManagementTokenCLI(t *testing.T) {
 	}
 	if _, err = store.Authenticate(raw, time.Now()); err == nil {
 		t.Fatal("revoked token authenticated")
+	}
+}
+
+func TestManagementAdminTokenCLI(t *testing.T) {
+	registry := filepath.Join(t.TempDir(), "credentials", "tokens.json")
+	t.Setenv("FSERVER_TOKEN_FILE", registry)
+	var out, diagnostics bytes.Buffer
+	if err := run([]string{"token", "create", "--label", "boss", "--account", "owner", "--level", "admin"}, &out, &diagnostics); err != nil {
+		t.Fatal(err)
+	}
+	raw := strings.TrimSpace(out.String())
+	store, err := newTokenStore(registry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	identity, err := store.Authenticate(raw, time.Now())
+	if err != nil || identity.Level != levelAdmin {
+		t.Fatalf("admin key: %+v %v", identity, err)
+	}
+	out.Reset()
+	if err = run([]string{"token", "list"}, &out, &diagnostics); err != nil {
+		t.Fatal(err)
+	}
+	var rows []map[string]any
+	if err = json.Unmarshal(out.Bytes(), &rows); err != nil || len(rows) != 1 || rows[0]["level"] != "admin" {
+		t.Fatalf("list: %s %v", out.String(), err)
 	}
 }
 

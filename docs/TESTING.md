@@ -18,6 +18,7 @@ directory (`TMPDIR`) for Go tests and the commit guard's fake GitHub CLI.
 | `make ui-test` | All panel tests with the Playwright and Chromium setup below. |
 | `make docs-check` | Check generated tables and deployment defaults without writing the checkout. Requires Go and Python, not Docker. |
 | `make docs` | Rewrite only the marked tables. Review the diff before staging. |
+| `make rollback-test` | Released binaries against a key registry with admin keys, see [below](#rollback-test). No stack or Docker. |
 | `make integration` | All live tests, including large uploads. Only on a disposable host with the test stack already running and `FSERVER_DISPOSABLE_HOST=1`. Never run on an installation host. |
 
 ### Documentation checks
@@ -50,6 +51,27 @@ FSERVER_DOMAIN=files.example.com docker compose -f compose.yaml -f compose.direc
 FSERVER_DOMAIN=files.example.com docker compose --profile geoip config -q
 python3 tests/geoip_fixture.py check       # testdata/country.mmdb is current
 ```
+
+### Rollback test
+
+`tests/registry_rollback.py` (`make rollback-test`) creates user and admin keys
+with the new binary, then has the `v0.12.0` and `v0.13.0` binaries list,
+authenticate, create and revoke keys in that data, and checks that admin levels
+and revocations are right again with the new one. It uses a temporary data
+directory and private Unix sockets, and needs Go and curl. Build the old
+binaries outside the checkout:
+
+```sh
+dir=$(mktemp -d)
+for tag in v0.12.0 v0.13.0; do
+  mkdir "$dir/$tag" && git archive "$tag" | tar -x -C "$dir/$tag"
+  (cd "$dir/$tag" && go build -o "$dir/agent-fileserver-$tag" .)
+done
+FSERVER_TEST_V0_12_0="$dir/agent-fileserver-v0.12.0" FSERVER_TEST_V0_13_0="$dir/agent-fileserver-v0.13.0" make rollback-test
+```
+
+The temporary directory must allow executing files. `FSERVER_TEST_NEW` names a
+prebuilt new binary; unset, the script builds this checkout.
 
 `scripts/check_consistency.py` fails CI when code, docs, tests and CI drift apart
 (missing MCP tool references in documentation or tests, test files missing here or from CI, removed
@@ -308,6 +330,21 @@ docker compose logs geoip        # "result":"installed" and a database_date
 docker compose --profile geoip rm -sf geoip
 ```
 
+`key_levels_test.go` covers user and admin keys: the default, admin refused
+outside account `owner`, a registry that keeps the 0.12.0 record format, a
+damaged `admin-keys.json` (nobody is admin, keys still work), orphan and foreign
+hashes, an interrupted or concurrent creation, a full registry and revoked or
+expired admin keys. `domain_test.go` covers the two domain settings through MCP:
+user keys and other accounts refused before any prompt, argument, address and
+PNG limits, the mandatory confirmation (including clients that cannot show it,
+cross-key and cross-tool states and changes while the user decides), the front
+page release through updates, password, expiry and deletion, the public answers
+and favicon revalidation, restarts, damaged settings and failed writes.
+`domain_caddy_test.go` (needs `FSERVER_TEST_CADDY_BIN`) runs both Caddyfiles and
+checks that only the exact `/` and `/favicon.ico` targets reach the service,
+without credentials or forged headers, that writes get 405, aliases and
+`/_internal` 404, and that a stopped service gives 503.
+
 ## Live tests against your running stack
 
 `tests/geoip_live.py` is part of `make integration` and is only for a disposable
@@ -316,6 +353,23 @@ stack: it changes the stack and restores it. It seeds a synthetic database from
 `FSERVER_COUNTRY_SOURCE=dbip`, checks the country of visits and `server_info`,
 and disables it again. It makes no request to db-ip.com. It skips the countries
 of visits in direct mode or with recording off, but fails instead when `CI=true`.
+
+`tests/domain_live.py` is also part of `make integration` and only for a
+disposable stack: it changes what the whole domain serves, so it refuses to run
+without `FSERVER_DISPOSABLE_HOST=1` or if either domain setting is already set,
+and leaves both unset, also after a failure.
+
+```sh
+FSERVER_DISPOSABLE_HOST=1 python3 tests/domain_live.py
+```
+
+With one-day keys (an admin and a user in account `owner`, a user elsewhere) it
+checks refusals, confirmations over 2026-07-28, the external and release
+redirects (password, expiry notice, update, deletion), the favicon with its
+ETag, aliases and writes at the edge, a restart of `api` and a damaged settings
+file. A real expiry is left to the Go tests. `FSERVER_TEST_RESTART` (default
+`docker compose restart api`) and `FSERVER_TEST_API_EXEC` (default
+`docker compose exec -T api`) override the two commands it runs.
 
 Start the stack (`docker compose up -d --build --wait`), then:
 
@@ -326,7 +380,8 @@ python3 tests/mcp_live.py
 python3 tests/access_logging.py
 ```
 
-All of them publish through MCP, exactly like agents. Each creates a one-day
+All of them publish through MCP, exactly like agents, and are meant to be safe
+beside existing releases; `domain_live.py` above is the exception. Each creates a one-day
 fixture key with `docker compose run --rm -T admin` (override with
 `FSERVER_TEST_ADMIN`) in an account of its own, so it never sees the
 installation's other releases, deletes only its own releases and revokes only
@@ -343,6 +398,10 @@ list, read, change or delete them. Shared helper: `tests/mcp_fixture.py`.
   `FSERVER_TEST_BASE` and `FSERVER_TEST_RESOLVE` apply to this part.
   `FSERVER_TEST_COMPOSE`
   overrides the compose command (for example `docker compose -p NAME`).
+- `mcp_live.py` checks the two domain tools only as far as is safe on a real
+  installation: discovery, annotations, schemas, level `user`, the `domain`
+  block, the `admin key required` refusal and that the internal domain paths are
+  not reachable. It changes no setting.
 - `mcp_live.py` opens a release as a browser, as a bot and with `HEAD`, then
   checks `list_visits`: one visit, one bot, the referrer reduced to its domain,
   no raw `User-Agent` or referrer path, limit refusals with a hint and
@@ -566,7 +625,8 @@ verified merge commit, never the pre-merge branch. See [release steps](../AGENTS
 `.github/workflows/test.yml` (push to `main`, pull requests, and called by
 releases) runs a **workflows** job (actionlint, with shellcheck on `run:` blocks),
 a **commits** job (`check_commits.py` on the pushed range), the
-unit/static checks on Go 1.26 and 1.27, a **ui** job that installs Playwright
+unit/static checks on Go 1.26 and 1.27 (with `make rollback-test` against
+binaries built from the fetched `v0.12.0` and `v0.13.0` tags), a **ui** job that installs Playwright
 1.63.0 and Chromium outside the checkout
 (`npm install --no-save --prefix "$RUNNER_TEMP/pw" playwright@1.63.0`, then that
 install's `playwright install --with-deps chromium`, with `NODE_PATH` pointing

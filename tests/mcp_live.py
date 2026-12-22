@@ -32,6 +32,10 @@ Visits (issue #107): a browser open counts once, a bot separately and HEAD not
 at all; list_visits shows only the reduced referrer and browser values, and
 another account gets "release not found". With FSERVER_RECORD_VISITS=false on
 the stack the counting part is skipped.
+Domain settings (issue #109): only discovery, annotations, schemas, level
+"user", the domain block and the "admin key required" refusal. This suite is
+safe on a real installation: it creates no admin key and changes no setting.
+The changes themselves are tested by tests/domain_live.py on disposable hosts.
 Set FSERVER_TEST_LARGE=1 for an additional exact-100-MiB decoded archive check
 and a 256 MiB single-file upload/download round trip.
 """
@@ -377,7 +381,8 @@ class MCPLive(unittest.TestCase):
         expected = {"server_info", "list_releases", "release_info", "publish_files",
                     "publish_archive", "download_release", "delete_release",
                     "set_password", "reset_password", "remove_password", "begin_upload",
-                    "set_expiry", "upload_from_computer", "list_visits"}
+                    "set_expiry", "upload_from_computer", "list_visits",
+                    "set_front_page", "set_favicon"}
         check(expected <= tools.keys(), "required MCP tools missing")
         for name in ("publish_files", "publish_archive", "remove_password", "begin_upload"):
             check(tools[name].get("annotations", {}).get("openWorldHint") is True,
@@ -403,6 +408,19 @@ class MCPLive(unittest.TestCase):
               and annotations.get("destructiveHint") is not True
               and annotations.get("openWorldHint") is not True,
               "upload_from_computer annotations mismatch (read-only, not destructive, not open-world)")
+        for name, arguments in (("set_front_page", {"url", "token", "off"}),
+                                ("set_favicon", {"content_base64", "off"})):
+            annotations = tools[name].get("annotations", {})
+            check(annotations.get("readOnlyHint") is not True
+                  and all(annotations.get(hint) is True for hint in (
+                      "destructiveHint", "idempotentHint", "openWorldHint")),
+                  "domain tool annotations mismatch: " + name)
+            schema = tools[name].get("inputSchema", {})
+            properties = schema.get("properties", {})
+            check(set(properties) == arguments and not schema.get("required")
+                  and schema.get("additionalProperties") is False
+                  and properties["off"].get("const") is True,
+                  "domain tool schema mismatch: " + name)
         me = self.tool("server_info", {})
         check(me.get("agent") == self.tag and me.get("namespace"),
               "authenticated MCP identity mismatch")
@@ -414,6 +432,19 @@ class MCPLive(unittest.TestCase):
                   "max_bytes", "max_extract_bytes", "max_entries",
                   "ticket_seconds", "max_pending_tickets")),
               "server_info upload limits missing or malformed")
+        check(me.get("level") == "user", "an ordinary key must report level user")
+        # The installation may have either setting on; only the shape is fixed.
+        domain = me.get("domain")
+        check(isinstance(domain, dict) and set(domain) == {"front_page", "favicon"},
+              "server_info domain block missing")
+        front, favicon = domain["front_page"], domain["favicon"]
+        check(front.get("kind") in ("off", "url", "release")
+              and front.get("status") in ("off", "active", "unavailable", "damaged"),
+              "server_info front_page malformed")
+        # The suite's account is not owner: it never learns the release.
+        check("token" not in front and (front["kind"] == "url" or "url" not in front),
+              "another account was shown the front page release")
+        check(type(favicon.get("set")) is bool, "server_info favicon malformed")
 
     def test_03_publish_files_and_anonymous_assets(self):
         view = self.publish()
@@ -572,6 +603,14 @@ class MCPLive(unittest.TestCase):
             check(status == 401, "revoked credential was not rejected by authentication")
         self.__class__.revocation_status = status
 
+    def test_11_domain_settings_need_an_admin_key(self):
+        # The arguments could not change anything even if the refusal failed:
+        # no release has this token, and the icon is not a PNG.
+        for name, arguments in (("set_front_page", {"token": secrets.token_urlsafe(16)}),
+                                ("set_favicon", {"content_base64": "bm90IGEgUE5H"})):
+            error = self.tool_error(name, arguments)
+            check(error["error"] == "admin key required", "a user key was not refused: " + name)
+
     def test_12_x_auth_token_header(self):
         # Claude's connector dialog sends static keys as a custom header.
         message = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {
@@ -585,7 +624,8 @@ class MCPLive(unittest.TestCase):
 
     def test_13_mcp_is_the_only_management_interface(self):
         for path in ("/_api/v1/me", "/_api/v1/releases", "/_internal/health",
-                     "/_internal/authorize"):
+                     "/_internal/authorize", "/_internal/front-page", "/_internal/favicon",
+                     "/_api/v1/domain/front-page", "/_api/v1/domain/favicon"):
             for method in ("GET", "POST"):
                 status, _, _ = self.request(path, method, body=b"{}" if method == "POST" else None)
                 check(status in (404, 405), "non-MCP management route is reachable: " + path)
@@ -1405,7 +1445,7 @@ class MCPLive(unittest.TestCase):
               "server/discover does not advertise the MCP Apps extension")
         status, listed = self.rpc_20260728("tools/list", {})
         tools = (listed.get("result") or {}).get("tools", [])
-        check(status == 200 and len(tools) == 14
+        check(status == 200 and len(tools) == 16
               and any(str(t.get("_meta", {}).get("ui", {}).get("resourceUri", "")).startswith(
                   "ui://agent-fileserver/") for t in tools),
               "sessionless tools/list lost tools or panel links")

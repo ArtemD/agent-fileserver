@@ -2,7 +2,7 @@
 SHELL := /bin/sh
 .SHELLFLAGS := -eu -c
 .DEFAULT_GOAL := verify
-.PHONY: doctor docs docs-check test lint ui-test integration verify
+.PHONY: doctor docs docs-check test lint ui-test integration rollback-test verify
 
 doctor:
 	@export GOTOOLCHAIN=local; failed=0; check() { label="$$1"; shift; if "$$@" >/dev/null 2>&1; then echo "OK: $$label"; else echo "Missing or unavailable: $$label"; failed=1; fi; }; \
@@ -51,8 +51,13 @@ integration:
 	python3 -B tests/container_sandbox.py
 	python3 -B tests/http_acceptance.py
 	FSERVER_TEST_LARGE=1 python3 -B tests/mcp_live.py
+	python3 -B tests/domain_live.py
 	python3 -B tests/access_logging.py
 	python3 -B tests/geoip_live.py
+
+# Needs the released binaries it rolls back to (tests/registry_rollback.py).
+rollback-test:
+	python3 -B tests/registry_rollback.py
 
 # lint includes docs-check via check_consistency.py.
 verify: lint test ui-test

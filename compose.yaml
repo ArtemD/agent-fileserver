@@ -75,7 +75,7 @@ services:
     depends_on:
       init: {condition: service_completed_successfully}
 
-  # Public edge: serves release bytes read-only and routes only /mcp and /_upload to the API.
+  # Public edge: serves release bytes read-only; the API gets only /mcp, /_upload, / and /favicon.ico.
   caddy:
     <<: *hardened
     image: caddy:2.11.9-alpine

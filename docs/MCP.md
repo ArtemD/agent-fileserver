@@ -33,6 +33,8 @@ manages the releases of its own account (`server_info` reports it); it cannot
 see other accounts' releases, administer keys or the operating system. A token
 of another account's release is answered like an unknown one:
 `release not found` (404).
+A key is a user key or an admin key (`level` in `server_info`). Admin adds only
+the two [domain settings](#domain-settings).
 Supply the header on every request, including discovery/initialization. Store
 it in the client's secret connector settings, never a skill, tool arguments or
 the repo. Revocation takes effect on subsequent calls; admitted work may complete.
@@ -87,6 +89,8 @@ fields, conditional rules and examples.
 | `reset_password` | `token` (string) | — |
 | `remove_password` | `token` (string) | — |
 | `delete_release` | `token` (string) | — |
+| `set_front_page` | — | `off` (boolean), `token` (string), `url` (string) |
+| `set_favicon` | — | `content_base64` (string), `off` (boolean) |
 
 <!-- END generated:tools -->
 
@@ -401,6 +405,70 @@ stored visits stay readable until they age out or the release is deleted.
 A visit time on a link sent to one person can say something about that person.
 The records are not anonymous in that sense.
 
+## Domain settings
+
+Two settings apply to the whole domain: what `/` does and the icon at
+`/favicon.ico`. Both are off until set, and both addresses then answer 404.
+
+- Only an **admin key** can change them. Admin keys are in account `owner` and
+  are created [on the server](INSTALL.md#admin-keys), never over MCP. A user key
+  is refused with `admin key required`, before any lookup or prompt. Admin keys
+  see no other account's releases.
+- Every change needs a person's [confirmation](#confirmations).
+- Every key can read the current settings in [`server_info`](#server_info-domain).
+
+`set_front_page` takes exactly one of:
+
+| Field | Type | Effect |
+|---|---|---|
+| `url` | string | `/` redirects to this external address |
+| `token` | string | `/` redirects to this release of account `owner` |
+| `off` | boolean, only `true` | `/` answers 404 |
+
+A `url` is at most 2048 printable ASCII characters and starts with `https://`.
+Its host is a DNS name with a dot (punycode for other scripts); user names,
+passwords, IP addresses, spaces, backslashes, incomplete `%XX` and this server's
+own host are refused. A query and a fragment are allowed. The address is stored,
+shown in the prompt and sent in `Location` exactly as given.
+
+A `token` release must be active, have a readable access policy and serve a page
+at its link: a single file, or a website with `index.html` at its root. A
+visitor password or an expiry is allowed; the prompt and the result's `notice`
+say so. Any key of account `owner` can still update, protect, expire or delete
+the release.
+
+`set_favicon` takes exactly one of:
+
+| Field | Type | Effect |
+|---|---|---|
+| `content_base64` | string | Standard padded base64 of a PNG, at most 64 KiB decoded and 1 to 512 pixels per side. SVG, ICO and other formats are refused |
+| `off` | boolean, only `true` | `/favicon.ico` answers 404 |
+
+The icon applies to every release on the domain that names no icon of its own,
+of every account.
+
+Unknown fields, `null`, `"off": false` and more or less than one field are
+refused. A result holds the settings now in effect, as in `server_info`, and a
+`notice` for a protected or expiring release:
+
+```json
+{"domain": {"front_page": {"kind": "release", "token": "…", "url": "…", "status": "active"}, "favicon": {"set": false}},
+ "notice": "The release has a visitor password, which visitors of the front page must enter."}
+```
+
+**What visitors get.** Only `GET` and `HEAD` of exactly `/` and `/favicon.ico`,
+with or without a query, which is ignored and never forwarded.
+
+- `/`: 302 to the address or the release link, `Cache-Control: no-store`. It is
+  404 when off, and while the release is expired, deleted, without a page at its
+  root or without a readable policy. The setting stays, so `/` redirects again
+  if the release becomes usable before the sweeper deletes it.
+- `/favicon.ico`: the PNG as `image/png` with `public, no-cache` and an ETag
+  (304 on a match), 404 when unset.
+
+The front page itself is not counted in [visits](#visits); opening the release
+it redirects to is counted as usual.
+
 ## Large uploads
 
 Base64 inside JSON is wasteful, so files above what a model can emit reliably
@@ -620,7 +688,8 @@ Three actions ask the person, not the model, before they run:
 `delete_release`, `remove_password` (it makes a release public) and an update
 in place (`publish_files`, `publish_archive` or `begin_upload` with `token`).
 The model chooses tool arguments, so text it reads could talk it into these;
-a confirmation can only come from the user.
+a confirmation can only come from the user. `set_front_page` and `set_favicon`
+ask too, [more strictly](#domain-settings-are-never-changed-unasked).
 
 They are asked only when the request uses MCP **2026-07-28** and its `_meta`
 client capabilities declare form elicitation (as Claude does). The arguments
@@ -683,11 +752,29 @@ counts for nothing: the user is asked. To publish something new, use a new
 requests it.
 
 New releases, `set_password`, `reset_password` and `set_expiry` run immediately.
-Clients that do not declare elicitation, and all earlier protocol versions,
-behave as before. This protects people using an honest client; a client that
+For these three actions, clients that do not declare elicitation, and all
+earlier protocol versions, behave as before. This protects people using an honest client; a client that
 answers the form itself gets no further than its key allows. The releases
 dashboard keeps its own *Confirm delete* click, because hosts without
 elicitation need it; in Claude a delete from the dashboard is confirmed twice.
+
+### Domain settings are never changed unasked
+
+`set_front_page` and `set_favicon` use the same form and 10-minute
+`requestState`, with these differences:
+
+- A client that cannot show the form (no 2026-07-28 form elicitation) is
+  refused with `confirmation required`, never let through.
+- The state binds the key, the tool, the complete arguments, the current domain
+  settings and, for a `token`, the release snapshot. If either changed when the
+  reply arrives, the server asks again. A change between acceptance and the
+  write returns `domain settings changed since confirmation` or `release changed
+  since confirmation` and changes nothing.
+- Setting what is already set asks too.
+
+The prompt shows the full address or release link and what `/` does now. This
+protects people using an honest client; someone who holds an admin key can
+answer the form themselves.
 
 ## Errors
 
@@ -757,6 +844,26 @@ means the server cannot use this release's visit file; the release and its link
 work as before. Ask the server owner to check it
 ([damaged records](INSTALL.md#damaged-records)).
 
+Errors of [`set_front_page` and `set_favicon`](#domain-settings). Except for the
+last one, nothing was changed:
+
+- `admin key required`: this key is a user key.
+- `confirmation required`: the client cannot show the form.
+  `cancelled: the user did not confirm`: the user declined.
+- `invalid set_front_page arguments`, `invalid set_favicon arguments`: not
+  exactly one of the fields.
+- `invalid front page url`, `front page url must not be this server`,
+  `invalid favicon image`: see the limits above.
+- `release not found`, `release has no page at its root`,
+  `could not read release policy`: the `token` release cannot be the front page.
+- `domain settings changed since confirmation`,
+  `release changed since confirmation`: check `server_info`, then call again.
+- `domain settings are damaged`: the server owner must
+  [repair the file](INSTALL.md#damaged-records).
+- `could not save domain settings`: check `server_info`, then retry once.
+- `domain change outcome is unknown`: the change may have been saved. Do not
+  retry blindly; compare the address, token or icon `sha256` in `server_info`.
+
 Nothing is published when a publish fails for one of these reasons, so fix the
 named entry and retry with the same `idempotency_key`.
 
@@ -764,7 +871,7 @@ named entry and retry with the same `idempotency_key`.
 
 | Tool | Arguments |
 |---|---|
-| `server_info` | `{}`; includes `agent` (the key's label), `account` (the account whose releases this key manages), `version` (the build version, such as a release tag, or `dev` for an unstamped build), `default_expiry_days`, a `visits` object (`recording`, `max_visits`, `max_days`, `country`; see [server_info visits](#server_info-visits)), a `disk` object (below) and an `upload` object: `max_bytes`, `max_extract_bytes`, `max_entries`, `ticket_seconds`, `max_pending_tickets` |
+| `server_info` | `{}`; includes `agent` (the key's label), `account` (the account whose releases this key manages), `level` (`user` or `admin`), a `domain` object (see [server_info domain](#server_info-domain)), `version` (the build version, such as a release tag, or `dev` for an unstamped build), `default_expiry_days`, a `visits` object (`recording`, `max_visits`, `max_days`, `country`; see [server_info visits](#server_info-visits)), a `disk` object (below) and an `upload` object: `max_bytes`, `max_extract_bytes`, `max_entries`, `ticket_seconds`, `max_pending_tickets` |
 | `list_releases` | `{}`; returns an object with `releases` and totals (below), for the caller's account only |
 | `release_info` | `{"token":"RELEASE_TOKEN"}` |
 | `list_visits` | `{"token":"RELEASE_TOKEN"}`, optionally `"limit"`; see [Visits](#visits) |
@@ -775,6 +882,8 @@ named entry and retry with the same `idempotency_key`.
 | `remove_password` | `{"token":"RELEASE_TOKEN"}` |
 | `set_expiry` | `{"token":"RELEASE_TOKEN","expires_in_days":90}`; both required. 1 to 3650 sets the deletion time that many days from now, `0` keeps the release forever |
 | `upload_from_computer` | `{}` or any of `label`, `spa`, `password`, `token`, `expires_in_days`; shows the upload panel, see [Panels](#upload_from_computer) |
+| `set_front_page` | `{"url":"https://example.com/"}`, `{"token":"RELEASE_TOKEN"}` or `{"off":true}`; admin keys, see [Domain settings](#domain-settings) |
+| `set_favicon` | `{"content_base64":"…"}` or `{"off":true}`; admin keys, see [Domain settings](#domain-settings) |
 
 `begin_upload` is described under [Large uploads](#large-uploads).
 Panels for `list_releases` and the release tools are described under
@@ -824,6 +933,26 @@ visitors are refused. `release_info` answers `could not read release policy` for
 it. `delete_release` works. `set_password` or `reset_password` writes a new
 policy, unless something other than a file, such as a link or a directory, is in
 its place.
+
+### server_info domain
+
+```json
+"level": "user",
+"domain": {
+  "front_page": {"kind": "url", "url": "https://example.com/", "status": "active"},
+  "favicon": {"set": true, "bytes": 1234, "sha256": "…"}
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `front_page.kind` | `off`, `url` or `release` |
+| `front_page.status` | `off`; `active` (`/` redirects); `unavailable` (set, but `/` answers 404); `damaged` (the server cannot read its settings, so both are off and changes are refused) |
+| `front_page.url` | The external address, or the release link. Absent for an unavailable release that no longer exists or has expired |
+| `front_page.token` | The front page release |
+| `favicon` | `set`, and when set the PNG's `bytes` and `sha256` |
+
+For a `release`, only keys of account `owner` get `token` and `url`.
 
 ### server_info visits
 

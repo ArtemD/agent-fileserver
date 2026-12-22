@@ -24,6 +24,7 @@ own server over **remote MCP**, and get back a fresh, unguessable URL to share.
   [turn it off](#see-when-a-link-was-opened).
 - No database, uploaded code execution or directory listing.
 - **Accounts:** give a teammate a key in their own account; they publish and manage their releases and never see or touch yours.
+- **Front page and icon:** send your domain's `/` to a site and give it a favicon, from chat, with a [separate admin key](#front-page-and-icon).
 - MIT licensed.
 
 **Runs anywhere with Docker Compose** (amd64 or arm64).
@@ -34,6 +35,7 @@ own server over **remote MCP**, and get back a fresh, unguessable URL to share.
 Agent (Claude, …) ──MCP + key──▶ Caddy ──/mcp──▶ Go service ──▶ publisher ──▶ releases
 Agent sandbox ──PUT + ticket──▶ Caddy ──/_upload──▶ Go service (same publisher)
 Visitors ───────────────GET────▶ Caddy ──policy check──▶ static bytes
+Visitors ──GET / , /favicon.ico─▶ Caddy ──▶ Go service (front page and icon)
 ```
 
 ## 1. Install
@@ -70,7 +72,9 @@ Keys are created **on the server only**, by the owner. Use one label per agent
 or device so you can revoke them individually. Every key belongs to an
 **account** (`--account`, required): a key sees and manages the releases of its
 own account only. Your own keys go in account `owner`, where keys made before
-accounts existed already are.
+accounts existed already are. A key is a **user** key unless you create an
+[admin key](#front-page-and-icon), which can also change the front page and icon.
+Give everyday agents a user key.
 
 ```sh
 umask 077; mkdir -p ~/.config/agent-fileserver
@@ -154,7 +158,7 @@ Clients that only support OAuth, legacy SSE or local stdio servers can't connect
 ### Rotate or revoke
 
 ```sh
-docker compose run --rm -T admin token list            # labels, accounts, status, expiry; never secrets
+docker compose run --rm -T admin token list            # labels, accounts, levels, status, expiry; never secrets
 docker compose run --rm -T admin token revoke claude   # effective at once, also for uploads still running; no restart
 ```
 
@@ -190,6 +194,8 @@ Just ask your agent, for example:
 | `reset_password` | Generate a new visitor password and return it once |
 | `remove_password` | Make a protected release public |
 | `delete_release` | Permanently delete a release |
+| `set_front_page` | Admin keys: choose where the domain's `/` sends visitors |
+| `set_favicon` | Admin keys: set or remove the domain's `/favicon.ico` |
 
 <!-- END generated:tools -->
 
@@ -282,6 +288,43 @@ the server sees is not the visitor's.
 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Keep this credit when
 you show or share countries.
 
+### Front page and icon
+
+By default `https://YOUR_HOST/` answers "Not Found" and there is no domain
+icon. An **admin key** can change both from chat. Create it on the server, into
+its own private file. It must be in account `owner`, and an existing key cannot
+be promoted:
+
+```sh
+umask 077; mkdir -p ~/.config/agent-fileserver
+docker compose run --rm -T admin token create --label claude-admin --account owner --level admin --days 0 \
+  > ~/.config/agent-fileserver/admin.key
+```
+
+Connect it as a [second connector](#3-connect-and-authenticate), for example
+`fserver-admin`, enable it only while you change these settings and keep your
+everyday agents on a user key. Then ask:
+
+- *"Make `https://files.example.com/` redirect to `https://example.com/`."*
+- *"Use the portfolio release as the front page."*
+- *"Set this PNG as the favicon."* (at most 64 KiB and 512 pixels per side; the
+  agent sends it inside the call, so keep it small)
+- *"Turn the front page off."*
+
+Every change asks **you** to confirm; a client that cannot show the
+confirmation is refused. `server_info` shows the current settings.
+
+- The redirect is temporary (302) and applies only to `/`. A front page release
+  opens at its normal link, so the address bar shows that link and anyone who
+  opens your domain learns it.
+- If that release expires, is deleted or has no page at its root, `/` is "Not
+  Found" again. Any user key of account `owner` can still update, protect,
+  expire or delete it.
+- The icon also appears on every release that names no icon of its own,
+  including other accounts' releases.
+
+Details and limits: [MCP reference](docs/MCP.md#domain-settings).
+
 ### Publish a big file or site
 
 MCP sends files as base64 inside the request, which is too heavy for big files.
@@ -367,6 +410,10 @@ can contain at most 65,534 entries.
   to confirm in Claude (and any client with MCP 2026-07-28 elicitation), so a
   model cannot do it on its own. If the release changes while you decide, the
   server asks you again. See [Confirmations](docs/MCP.md#confirmations).
+- [Front page and icon](#front-page-and-icon) changes need an admin key and
+  always your confirmation. Confirmation protects people using an honest
+  client; whoever holds a stolen admin key can bypass it, so keep admin keys
+  few and separate.
 - Deletion, including automatic deletion at expiry, is permanent at the origin;
   it can't recall downloads or caches.
 - Upload tickets are 256-bit, single-use, expire at `expires_at`, work only on
