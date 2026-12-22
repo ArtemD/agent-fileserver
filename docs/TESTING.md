@@ -91,6 +91,12 @@ core is unreachable as a public route, origin/body/concurrency gates,
 duplicate/case-aliased arguments, whole-envelope structural allocation bombs and
 secret-free audits. Fuzz seed/parser tests run in the default suite.
 
+`replay_test.go` covers the idempotency record: staging and metadata failures,
+cancellation and a removed update target before it is written leave the key usable; each of
+the two record writes fails before and after its rename; records in the format
+of earlier versions still work; and a ticket upload removes expired records
+only under the publisher slot.
+
 `confirm_test.go` covers human confirmation over 2026-07-28 elicitation:
 `delete_release`, `remove_password`, `publish_files` with `token` and
 `begin_upload` with `token` return `input_required` with a form naming the

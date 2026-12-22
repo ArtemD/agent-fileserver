@@ -17,6 +17,12 @@ Each release on GitHub also lists every commit and the issues it closed.
   commit on `main` no longer replaces the pending checks of an older one.
   [#83](https://github.com/ArtemD/agent-fileserver/issues/83)
 
+### Fixed
+
+- A publish that fails before anything is published no longer blocks its
+  `idempotency_key`: retry with the same key and bytes
+  ([#84](https://github.com/ArtemD/agent-fileserver/issues/84)).
+
 ## [0.10.1] - 2026-12-22
 
 ### Added

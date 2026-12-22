@@ -49,6 +49,9 @@ type manifest struct {
 // account is the account that owns the release.
 func (m manifest) account() string { return accountOf(m.Owner) }
 
+// errNotActive marks a token without an active release.
+var errNotActive = errors.New("is not active")
+
 // errNotOwner refuses an in-place update of another account's release.
 var errNotOwner = errors.New("release belongs to another account")
 
@@ -420,9 +423,9 @@ type releaseOptions struct {
 	// Confirmation is checked while holding the release lock before an
 	// in-place replacement changes the active release.
 	Confirmation *releaseConfirmation
-	// BeforeReplace records durable publish intent after the guarded target
-	// check, immediately before the active release is changed.
-	BeforeReplace func() error
+	// BeforeActivate records durable publish intent after the guarded target
+	// check, immediately before a release becomes active or is changed.
+	BeforeActivate func() error
 	// Owner is the publishing account; empty means the default account.
 	Owner string
 }
@@ -575,6 +578,13 @@ func (s *store) activateLocked(ctx context.Context, r *stagedRelease, o releaseO
 	if err = ctx.Err(); err != nil {
 		return m, errors.Join(err, cleanupMetadata())
 	}
+	// The records above publish nothing by themselves, so a failure up to here
+	// leaves no intent behind.
+	if o.BeforeActivate != nil {
+		if err = o.BeforeActivate(); err != nil {
+			return m, errors.Join(err, cleanupMetadata())
+		}
+	}
 	// Do not observe cancellation after activation begins: finish the bounded
 	// rename/freeze transaction and report its known outcome to the caller.
 	if err = os.Rename(r.dir, filepath.Join(s.public, token)); err != nil {
@@ -642,8 +652,8 @@ func (s *store) replaceLocked(ctx context.Context, r *stagedRelease, o releaseOp
 	if err = ctx.Err(); err != nil {
 		return old, err
 	}
-	if o.BeforeReplace != nil {
-		if err = o.BeforeReplace(); err != nil {
+	if o.BeforeActivate != nil {
+		if err = o.BeforeActivate(); err != nil {
 			return old, err
 		}
 	}
@@ -919,7 +929,7 @@ func (s *store) activeManifest(token string) (manifest, error) {
 	}
 	st, err := os.Lstat(filepath.Join(s.public, token))
 	if errors.Is(err, fs.ErrNotExist) {
-		return m, fmt.Errorf("release %s is not active", token)
+		return m, fmt.Errorf("release %s %w", token, errNotActive)
 	}
 	if err != nil {
 		return m, err

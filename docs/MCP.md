@@ -151,8 +151,10 @@ On a lost response, retry within **24 hours** of the first attempt using the
 `expires_in_days`). Changed payloads conflict. After 24 hours or with another
 agent key, even in the same account, a retry can create a duplicate. Inspect
 `list_releases` and, if needed, `release_info` first.
-An ambiguous interrupted record requires inspection rather than automatically
-publishing another copy.
+The server records the attempt only just before it activates the release. A
+publish that is refused, cancelled or fails before that record leaves the key
+free, so retry with it. After the record, a failed or interrupted publish is
+ambiguous: a retry gets 409, so inspect rather than publish another copy.
 
 ### Update a release in place
 

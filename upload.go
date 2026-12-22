@@ -278,7 +278,7 @@ func (a *apiServer) serveUpload(w http.ResponseWriter, r *http.Request, id strin
 	_ = rc.SetWriteDeadline(now.Add(uploadReceiveWindow + uploadPublishWindow + time.Minute))
 	single := t.filename != ""
 	limits := a.uploadLimits(t.size, single)
-	if err := a.cleanup(now); err != nil {
+	if err := a.cleanupIncoming(now); err != nil {
 		apiError(w, 500, id, "could not maintain private API state")
 		return
 	}
@@ -345,6 +345,10 @@ func (a *apiServer) serveUpload(w http.ResponseWriter, r *http.Request, id strin
 		defer func() { <-a.job }()
 	case <-ctx.Done():
 		apiError(w, 429, id, "publisher busy; retry with a new ticket and the same idempotency_key")
+		return
+	}
+	if err := a.cleanupReplays(time.Now()); err != nil {
+		apiError(w, 500, id, "could not maintain private API state")
 		return
 	}
 	identity := agentIdentity{ID: t.agentID, Label: t.agentLabel, Account: t.account}
