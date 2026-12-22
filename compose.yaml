@@ -21,6 +21,7 @@ x-service-env: &service-env
   FSERVER_MAX_ENTRIES: ${FSERVER_MAX_ENTRIES:-50000}
   FSERVER_DEFAULT_EXPIRY_DAYS: ${FSERVER_DEFAULT_EXPIRY_DAYS:-60}
   FSERVER_RECORD_VISITS: ${FSERVER_RECORD_VISITS:-true}
+  FSERVER_COUNTRY_SOURCE: ${FSERVER_COUNTRY_SOURCE:-header}
 
 services:
   # One-shot: create host directories with the ownership the services expect.
@@ -37,6 +38,7 @@ services:
       - ${FSERVER_LOG_DIR:-./logs}:/logs
       - socket:/socket
       - caddy-state:/caddy
+      - geoip:/geoip
     command:
       - sh
       - -euc
@@ -45,6 +47,7 @@ services:
         install -d -o 10001 -g 10001 -m 0700 /data/credentials
         install -d -o 10002 -g 10002 -m 0700 /logs /caddy
         install -d -o 10001 -g 10001 -m 0750 /socket
+        install -d -o 10003 -g 10003 -m 0755 /geoip
 
   # MCP service: no network at all; reachable only through the private socket.
   api:
@@ -67,6 +70,8 @@ services:
       # Keys are read-only for the running service; only `admin` can change them.
       - ${FSERVER_DATA_DIR:-./data}/credentials:/var/lib/agent-fileserver/credentials:ro
       - socket:/run/agent-fileserver-api
+      # Country database, written only by `geoip`. The API never waits for it.
+      - geoip:/geoip:ro
     depends_on:
       init: {condition: service_completed_successfully}
 
@@ -106,6 +111,33 @@ services:
     depends_on:
       api: {condition: service_healthy}
 
+  # Opt-in (COMPOSE_PROFILES=geoip): downloads the DB-IP Lite country database.
+  # It has outbound access, so it sees no releases, keys or socket.
+  geoip:
+    <<: *hardened
+    profiles: [geoip]
+    # The image api builds. A second build of the same tag can fail with
+    # "already exists", and there is nothing to pull.
+    image: agent-fileserver:local
+    pull_policy: never
+    user: "10003:10003"
+    command: ["geoip-update"]
+    # The image's check asks the API socket, which this container does not have,
+    # and `up --wait` fails on a service with its check disabled. This one says
+    # only that the container, so the updater, runs: a failed download must not
+    # fail an install or upgrade. server_info shows the state of the database.
+    healthcheck:
+      test: ["CMD", "true"]
+      interval: 30s
+      timeout: 5s
+      start_period: 10s
+      retries: 3
+    networks: [geoip]
+    volumes:
+      - geoip:/geoip
+    depends_on:
+      init: {condition: service_completed_successfully}
+
   # Owner-only key administration: docker compose run --rm admin token list
   admin:
     <<: *hardened
@@ -135,7 +167,10 @@ networks:
         - subnet: ${FSERVER_EDGE_SUBNET:-172.30.53.0/24}
           gateway: ${FSERVER_EDGE_GATEWAY:-172.30.53.1}
         - subnet: ${FSERVER_EDGE_SUBNET6:-fd53:ac1e:3500::/64}
+  # Outbound only, for the updater: nothing is published and nothing else joins.
+  geoip:
 
 volumes:
   socket:
   caddy-state:
+  geoip:

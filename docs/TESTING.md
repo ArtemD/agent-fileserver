@@ -47,6 +47,8 @@ go vet . && test -z "$(gofmt -l -- *.go)"
 go mod verify                              # `.` not `./...`: data/ is a private bind mount
 FSERVER_DOMAIN=files.example.com docker compose config -q
 FSERVER_DOMAIN=files.example.com docker compose -f compose.yaml -f compose.direct.yaml config -q
+FSERVER_DOMAIN=files.example.com docker compose --profile geoip config -q
+python3 tests/geoip_fixture.py check       # testdata/country.mmdb is current
 ```
 
 `scripts/check_consistency.py` fails CI when code, docs, tests and CI drift apart
@@ -58,7 +60,10 @@ rendered with explicit `-f` files so a local `COMPOSE_FILE` changes nothing. It
 fails if a file names another Caddy image than `compose.yaml` (the changelog and
 upgrade notes excepted), if a workflow's `caddy:` tag is not exactly that
 `X.Y.Z-alpine`, if another Compose file is tracked, or if the workflows' concurrency
-grouping changes. Every edit in `deploy/caddy/` needs a new digest in the script:
+grouping changes. It renders both modes with and without the `geoip` profile:
+without it there is no `geoip` service; with it the updater has its exact user,
+only its own network and volume, no ports and its own healthcheck, and `api` mounts the
+volume read-only. Every edit in `deploy/caddy/` needs a new digest in the script:
 check first that it adds no route. A Caddy update must change every file that
 names the image tag. `python3 -B scripts/test_check_consistency.py` puts such
 faults into temporary copies and requires each to be refused. It also fails if a secret, binary,
@@ -281,7 +286,36 @@ The optional large test allocates hundreds of MiB on the test machine:
 FSERVER_TEST_LARGE_MCP=1 go test -run '^TestMCPLargeArchive$' -v .
 ```
 
+`geoip_test.go`, `geoip_reader_test.go` and `geoip_update_test.go` cover the country database: the lookup, reloading a changed
+file, keeping the old one when a new one is bad, the two source settings, that no
+address reaches events or files, and the updater against a local test server.
+These tests never contact db-ip.com. They use `testdata/country.mmdb`, a tiny
+synthetic database (documentation networks only, no DB-IP data) dated
+2026-03-01. `tests/geoip_fixture.py` writes it; `make lint` checks that the
+committed file is current. To regenerate it after changing the script:
+
+```sh
+python3 tests/geoip_fixture.py write testdata/country.mmdb 2026-03-01
+python3 tests/geoip_fixture.py check
+```
+
+**Before a release**, check one real download by hand with the final image on a
+disposable stack, as the updater runs it (UID 10003, hardened):
+
+```sh
+docker compose --profile geoip up -d geoip
+docker compose logs geoip        # "result":"installed" and a database_date
+docker compose --profile geoip rm -sf geoip
+```
+
 ## Live tests against your running stack
+
+`tests/geoip_live.py` is part of `make integration` and is only for a disposable
+stack: it changes the stack and restores it. It seeds a synthetic database from
+`tests/geoip_fixture.py` into the `geoip` volume, enables the profile and
+`FSERVER_COUNTRY_SOURCE=dbip`, checks the country of visits and `server_info`,
+and disables it again. It makes no request to db-ip.com. It skips the countries
+of visits in direct mode or with recording off, but fails instead when `CI=true`.
 
 Start the stack (`docker compose up -d --build --wait`), then:
 

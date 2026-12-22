@@ -246,7 +246,8 @@ The server records visits to each release, and your agent reads them with
 `list_visits`, for releases of its own account only.
 
 - **Stored per visit:** the time (UTC), the browser and operating system family,
-  the referring domain and, only when Cloudflare sends it, the country.
+  the referring domain and, when [country lookup](#country) is available, the
+  country.
 - **Not stored:** IP address, name, cookie, visitor ID, screen size, the full
   browser string or the full referring address. Visits are not linked to each other.
 - **Likely bots** (link previews, scanners, command-line tools) are only counted,
@@ -255,16 +256,31 @@ The server records visits to each release, and your agent reads them with
   keep counting. Deleting or expiring a release deletes its visit records.
 
 The numbers are estimates. A reload counts again, some scanners look like a
-person, and country, browser and referrer are what the visitor's side sent, so
-they can be forged. A visit does not show who opened the link, but the visit
-times of a link you sent to one person can still say something about that person.
+person, and browser and referrer are what the visitor's side sent, so they can be
+forged. Country is an estimate. A visit does not show who opened the link, but the
+visit times of a link you sent to one person can still say something about that
+person.
 
 Recording is **on by default**. To turn it off, set `FSERVER_RECORD_VISITS=false`
 in `.env` and run the `docker compose ... up` command again. The server's private
 access log is separate: it keeps IP addresses for up to 14 days either way.
-Country needs Cloudflare in front of the server; see
-[installation](docs/INSTALL.md#visit-records). Details:
-[MCP reference](docs/MCP.md#visits).
+Details: [MCP reference](docs/MCP.md#visits).
+
+#### Country
+
+A visit has a country in one of two ways:
+
+- **Cloudflare** in front of the server adds it in a header. This is the default.
+- **A local DB-IP Lite database**, opt-in. A separate container downloads it from
+  DB-IP once a month, and the server looks up the visitor's address itself. The
+  address is not added to visit records or sent to DB-IP.
+
+See [installation](docs/INSTALL.md#country) for both, and for when the address
+the server sees is not the visitor's.
+
+[IP Geolocation by DB-IP](https://db-ip.com), licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Keep this credit when
+you show or share countries.
 
 ### Publish a big file or site
 
@@ -361,13 +377,15 @@ can contain at most 65,534 entries.
   no ambient access). `/mcp` has no CORS and still checks `Origin`.
 - Containers run as non-root with read-only filesystems and all capabilities
   dropped (Caddy keeps only the one its official binary needs to start); the
-  MCP service has no network at all and cannot change keys. See [architecture/security](docs/ARCHITECTURE.md) and [SECURITY.md](SECURITY.md).
+  MCP service has no network at all and cannot change keys. The optional country
+  updater has a network, but no keys, releases or visit records. See [architecture/security](docs/ARCHITECTURE.md) and [SECURITY.md](SECURITY.md).
 
 ## Operate
 
 ```sh
-docker compose ps                          # health of api and caddy
+docker compose ps                          # health of the containers
 docker compose logs -f api                 # MCP operations audit (never secrets)
+docker compose logs geoip                  # country database checks, if enabled
 sudo tail -F logs/access.json              # every request, keys redacted
 ```
 

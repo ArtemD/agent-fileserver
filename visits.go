@@ -211,7 +211,7 @@ func countryCode(c string) bool {
 }
 
 // visitCountry is what Cloudflare says, or anyone who reaches the origin
-// without it.
+// without it. With a country database, authorize replaces it.
 func visitCountry(h http.Header) string {
 	v := h.Values("CF-IPCountry")
 	switch {
@@ -374,7 +374,9 @@ type visitReport struct {
 }
 
 var visitNotice = fmt.Sprintf("Times are UTC. Each link keeps at most %d visits from the last %d days; totals keep counting, and bots are counted but not listed. "+
-	"The numbers are estimates: a reload counts again and some scanners look like people. Country, browser, system and referrer come from the request and are not verified.",
+	"The numbers are estimates: a reload counts again and some scanners look like people. Browser, system and referrer come from the request and are not verified. "+
+	"Country is an estimate, from the visitor's address (IP Geolocation by DB-IP, https://db-ip.com, CC BY 4.0, https://creativecommons.org/licenses/by/4.0/) "+
+	"or from Cloudflare's header; which one is not recorded for each visit.",
 	visitMaxStored, visitMaxDays)
 
 type cachedVisits struct {

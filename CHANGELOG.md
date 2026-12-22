@@ -10,6 +10,25 @@ Each release on GitHub also lists every commit and the issues it closed.
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-22
+
+### Added
+
+- `Operators:` optional country lookup in a local DB-IP Lite database, so visits
+  get a country without Cloudflare. It is off unless you enable it: two `.env`
+  lines start a `geoip` container that downloads the database once a month. A new,
+  empty `geoip` volume is created either way. See
+  [Upgrades](docs/INSTALL.md#upgrades)
+  ([#110](https://github.com/ArtemD/agent-fileserver/issues/110)).
+- `server_info` reports the country source and the database date as
+  `visits.country` ([#110](https://github.com/ArtemD/agent-fileserver/issues/110)).
+
+### Changed
+
+- The `list_visits` notice now says that country is an estimate and carries the
+  DB-IP credit, in every mode
+  ([#110](https://github.com/ArtemD/agent-fileserver/issues/110)).
+
 ## [0.12.0] - 2026-12-22
 
 ### Added
@@ -451,7 +470,8 @@ Each release on GitHub also lists every commit and the issues it closed.
   passwords, per-agent keys administered from the host, and hardened
   containers.
 
-[Unreleased]: https://github.com/ArtemD/agent-fileserver/compare/v0.12.0...HEAD
+[Unreleased]: https://github.com/ArtemD/agent-fileserver/compare/v0.13.0...HEAD
+[0.13.0]: https://github.com/ArtemD/agent-fileserver/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/ArtemD/agent-fileserver/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/ArtemD/agent-fileserver/compare/v0.10.2...v0.11.0
 [0.10.2]: https://github.com/ArtemD/agent-fileserver/compare/v0.10.1...v0.10.2

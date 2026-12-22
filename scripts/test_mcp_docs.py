@@ -79,12 +79,14 @@ class DocumentationTests(unittest.TestCase):
 
     def test_visit_switch_drift(self):
         for name, old, new in (("compose.yaml", "FSERVER_RECORD_VISITS:-true", "FSERVER_RECORD_VISITS:-True"),
-                               (".env.example", "# FSERVER_RECORD_VISITS=true\n", "")):
+                               (".env.example", "# FSERVER_RECORD_VISITS=true\n", ""),
+                               ("compose.yaml", "FSERVER_COUNTRY_SOURCE:-header", "FSERVER_COUNTRY_SOURCE:-dbip"),
+                               (".env.example", "# FSERVER_COUNTRY_SOURCE=header\n", "")):
             path = self.root / name
             original = path.read_text()
             self.assertIn(old, original)
             path.write_text(original.replace(old, new))
-            with self.assertRaisesRegex(ValueError, "FSERVER_RECORD_VISITS"):
+            with self.assertRaisesRegex(ValueError, old.split(":-")[0].strip("# ").split("=")[0]):
                 docs.sync(self.root, self.data)
             path.write_text(original)
 

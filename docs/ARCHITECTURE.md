@@ -60,6 +60,8 @@ their existing account, access and confirmation checks.
   credentials, incoming data, replay state, staging, visit records and soft trash are outside
   that directory. The credential directory is read-only inside the service's
   mount namespace; owner-local token administration remains possible.
+- Only two parts connect out: Caddy, for certificates in direct mode, and the
+  optional `geoip` container. See [Country lookup](#country-lookup).
 - Filesystem state, not a database. Persistent state and atomic renames support
   ordinary process recovery, not a distributed exactly-once transaction or a
   substitute for backups.
@@ -346,9 +348,10 @@ service is stopped or free space is below the publishing reserve.
 
 **Untrusted input.** Every value comes from a visitor. Browser and system names
 are fixed lists, the referrer must pass as a public domain name, and the country
-must be a two-letter `CF-IPCountry` header. This keeps free text out of an
-agent's context, but the values can still be forged, and a referrer domain is
-chosen by whoever sends it. They are data, never instructions. `CF-IPCountry` is
+must be a two-letter code, from the `CF-IPCountry` header or the local database
+([Country lookup](#country-lookup)). This keeps free text out of an agent's
+context, but the values can still be forged, and a referrer domain is chosen by
+whoever sends it. They are data, never instructions. `CF-IPCountry` is
 trustworthy only when visitors cannot reach the server except through
 Cloudflare; the service does not check that.
 
@@ -365,6 +368,35 @@ starts again; a read error leaves it in place.
 
 The Caddy access log is a separate record (below): it holds IP addresses and full
 request headers, and `FSERVER_RECORD_VISITS` does not affect it.
+
+## Country lookup
+
+`FSERVER_COUNTRY_SOURCE` says what the service trusts: `header` (default,
+Cloudflare's `CF-IPCountry`) or `dbip` (a local DB-IP Lite database). It is a
+setting and never the presence of a file. Otherwise a missing or damaged database
+would bring back a header that any visitor can send. With `dbip` the header is
+ignored always, and a missing or bad database gives an unknown country.
+
+**Two processes.** `geoip-update` runs in its own optional container, from the
+same image, as UID 10003. It is hardened like the others (read-only root, no
+capabilities, no-new-privileges), has its own network, no ports and one mount, the
+`geoip` volume. It has no keys, releases, visit records or API socket. It
+connects only to a constant HTTPS address at `download.db-ip.com`; no setting,
+argument, proxy variable or redirect changes that. The service still has no
+network. It mounts the volume read-only and reads the file the updater installed.
+
+**Trust.** HTTPS to DB-IP is trusted for the country data. Size limits, the gzip
+checksum, the database type, its verification and its build month find damage,
+not malice: a file altered at DB-IP could give wrong countries. The service does
+not rely on the updater's checks. It opens only a regular file of bounded size,
+validates it itself and parses it in memory, with no network. A file it refuses
+leaves the previous database loaded.
+
+**Privacy.** The lookup happens when an allowed, countable visit is recorded,
+with the address Caddy determined for the client. The address is used in memory
+only: the visit event carries the two-letter code. It is not added to visit
+records or sent to DB-IP. DB-IP sees only the server's outbound address when the
+updater downloads. Caddy's access log is unchanged and still holds addresses.
 
 ## Credentials and privacy
 
@@ -432,14 +464,15 @@ and do not use production company login sessions here.
 
 ## Resource and audit boundaries
 
-Both services run as Docker Compose containers with dedicated non-root UIDs, a
-read-only root filesystem, all Linux capabilities dropped (Caddy keeps only the
-one its official binary needs to start) and no-new-privileges. The API container
+The services, the optional `geoip` updater included, run as Docker Compose
+containers with dedicated non-root UIDs, a read-only root filesystem, all Linux
+capabilities dropped (Caddy keeps only the one its official binary needs to
+start) and no-new-privileges. The API container
 has **no network** (`network_mode: none`); Caddy reaches it only through a Unix
 socket on a shared volume. The API mounts the key registry read-only; only the
 on-demand `admin` container can change keys. Caddy mounts only `data/public`,
-read-only. Containers restart `unless-stopped` and have health checks; a crashed
-API removes its own stale socket on restart. No container memory/CPU limits are
+read-only. Containers restart `unless-stopped`; `api` and `caddy` have health
+checks, the one of `geoip` says only that its container runs, and a crashed API removes its own stale socket on restart. No container memory/CPU limits are
 set by default; add them in compose if your host needs them.
 
 Default limits for MCP inline publishing: 100 MiB archive wire/decoded input,

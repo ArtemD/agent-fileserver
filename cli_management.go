@@ -43,6 +43,18 @@ func envSwitch(name string) (bool, error) {
 	return false, fmt.Errorf("%s must be true or false", name)
 }
 
+// envCountrySource reads where the country of a visit comes from: empty for the
+// CF-IPCountry header, else the database file.
+func envCountrySource(name string) (string, error) {
+	switch os.Getenv(name) {
+	case "", "header":
+		return "", nil
+	case "dbip":
+		return filepath.Join(countryDBDir, countryDBName), nil
+	}
+	return "", fmt.Errorf("%s must be header or dbip", name)
+}
+
 // defaultExpiryDays is the release expiry when FSERVER_DEFAULT_EXPIRY_DAYS is unset.
 const defaultExpiryDays = 60
 
@@ -193,6 +205,9 @@ func runManagement(args []string, stdout, stderr io.Writer) error {
 			return err
 		}
 		cfg.DisableVisits = !recordVisits
+		if cfg.CountryFile, err = envCountrySource("FSERVER_COUNTRY_SOURCE"); err != nil {
+			return err
+		}
 		// One service per data directory, taken before anything is removed.
 		lock, err := lockDataDirectory(s)
 		if err != nil {
@@ -224,6 +239,10 @@ const visitCloseTimeout = 10 * time.Second
 // while the caller still holds the data directory lock.
 func serveService(ctx context.Context, socket string, a *apiServer) error {
 	a.visits.start()
+	if a.country != nil {
+		a.country.start()
+		defer a.country.close()
+	}
 	sweepCtx, stopSweep := context.WithCancel(ctx)
 	swept := make(chan struct{})
 	go func() {
