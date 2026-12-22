@@ -690,6 +690,27 @@ await run("ui_releases", {
     }
   },
 
+  "rows say when comments are on, with the open count": async () => {
+    for (const phone of PHONES) {
+      const panel = await openPanel("releases.html", { phone });
+      opened.push(panel);
+      await panel.toolResult(listResult([
+        view(1, { protected: true, comments: true, open_comments: 1000 }),
+        view(2, { protected: true, comments: true, open_comments: 0 }),
+        view(3, { protected: true, comments: false, open_comments: 2 }),
+        view(4),
+      ]));
+      for (const [n, want] of [[1, "Comments on, 1000 open"], [2, "Comments on, 0 open"], [3, null], [4, null]]) {
+        const access = rowFor(panel, tok(n)).locator(".c-access");
+        const got = await access.textContent();
+        assert.equal(got.includes("Comments"), want !== null, got);
+        if (want) assert.ok(got.includes(want), got);
+      }
+      await expectPhoneFit(panel, "rows with comments");
+      await finish(panel);
+    }
+  },
+
   "a failed restore leaves the row expired and the totals alone": async () => {
     for (const phone of PHONES) {
       const panel = await openPanel("releases.html", { phone, onCall: () => textResult({ error: "rate limited", hint: "Wait a minute, then try again." }, true) });

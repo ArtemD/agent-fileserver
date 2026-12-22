@@ -127,7 +127,7 @@
   var root = document.getElementById("app");
   var s = {
     phase: "wait", opts: {}, max: 0, file: null, one: false, key: null, sha: null,
-    xhr: null, run: 0, pct: 0, loaded: 0, notice: "", pickError: "", err: null, result: null, announced: false, afterExpiry: ""
+    xhr: null, run: 0, pct: 0, loaded: 0, notice: "", pickError: "", err: null, result: null, announced: false, afterExpiry: "", comments: false
   };
   var refs = {};
 
@@ -158,6 +158,12 @@
     // the updated release's own choice).
     if (o.expires_in_days !== 0 && (o.after_expiry || s.afterExpiry) === "delete") {
       out.push(el("span", { class: "badge danger" }, "Deleted when it expires"));
+    }
+    // The caller's choice, else what the server says applies.
+    if (typeof o.comments === "boolean" ? o.comments : s.comments) {
+      out.push(el("span", { class: "badge" }, "Comments on"));
+    } else if (o.comments === false) {
+      out.push(el("span", { class: "badge" }, "Comments off"));
     }
     return out;
   }
@@ -303,6 +309,10 @@
     if (typeof v.files === "number") { meta.push(v.files + (v.files === 1 ? " file" : " files")); }
     if (typeof v.bytes === "number") { meta.push(fs.fmtBytes(v.bytes)); }
     meta.push(expiryText(v.expires_at));
+    var status = v.comments_status;
+    if (v.comments === true) {
+      meta.push("Comments on" + (status && typeof status.open_comments === "number" ? ", " + status.open_comments + " open" : ""));
+    }
     return el("div", { class: "card", id: "result" },
       el("div", { class: "row" },
         el("span", { class: "name grow" }, name),
@@ -367,6 +377,7 @@
     if (typeof o.token === "string" && o.token) { a.token = o.token; }
     if (typeof o.expires_in_days === "number") { a.expires_in_days = o.expires_in_days; }
     if (typeof o.after_expiry === "string" && o.after_expiry) { a.after_expiry = o.after_expiry; }
+    if (typeof o.comments === "boolean") { a.comments = o.comments; }
     return a;
   }
 
@@ -482,6 +493,7 @@
     }
     s.max = p.data.max_bytes;
     s.afterExpiry = p.data.after_expiry;
+    s.comments = p.data.comments === true;
     setPhase("pick");
   });
   fs.onToolCancelled(function () {

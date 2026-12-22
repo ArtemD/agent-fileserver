@@ -739,6 +739,9 @@ func (s *store) setPolicyConfirmed(token string, p accessPolicy, confirmation *r
 	if err = confirmation.check(s, m); err != nil {
 		return err
 	}
+	if m.Comments && !p.Protected {
+		return errCommentsPassword
+	}
 	return writePrivateJSON(filepath.Join(s.policies, token+".json"), p)
 }
 
@@ -754,12 +757,14 @@ func (s *store) migratePolicies() error {
 	if err != nil {
 		return err
 	}
+	var skipped error
 	for _, entry := range entries {
 		token := entry.Name()
 		if !validToken(token) || !entry.IsDir() {
 			continue
 		}
-		if _, err = s.activeManifest(token); err != nil {
+		m, err := s.activeManifest(token)
+		if err != nil {
 			return err
 		}
 		if _, err = s.readPolicy(token); err == nil {
@@ -767,12 +772,18 @@ func (s *store) migratePolicies() error {
 		} else if !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}
+		// A public policy would leave comments on without a password. Without
+		// one the release stays closed; say so after migrating the others.
+		if m.Comments {
+			skipped = errCommentsPassword
+			continue
+		}
 		p, _ := makeAccessPolicy("")
 		if err = writePrivateJSON(filepath.Join(s.policies, token+".json"), p); err != nil {
 			return err
 		}
 	}
-	return nil
+	return skipped
 }
 func (s *store) publishWithPolicy(source, label string, spa bool, p accessPolicy) (manifest, string, error) {
 	return s.publishWithPolicyContext(context.Background(), source, label, spa, p)

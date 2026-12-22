@@ -91,12 +91,12 @@ func TestMCPInitializeDiscoveryAndAnnotations(t *testing.T) {
 			} `json:"tools"`
 		} `json:"result"`
 	}
-	if err := json.Unmarshal(w.Body.Bytes(), &list); err != nil || w.Code != 200 || len(list.Result.Tools) != 16 {
+	if err := json.Unmarshal(w.Body.Bytes(), &list); err != nil || w.Code != 200 || len(list.Result.Tools) != 22 {
 		t.Fatalf("tools: %d %s (%v)", w.Code, w.Body, err)
 	}
 	for _, tool := range list.Result.Tools {
 		wantOpenWorld := tool.Name == "publish_files" || tool.Name == "publish_archive" || tool.Name == "remove_password" || tool.Name == "begin_upload" ||
-			tool.Name == "set_front_page" || tool.Name == "set_favicon"
+			tool.Name == "set_front_page" || tool.Name == "set_favicon" || tool.Name == "reply_comment"
 		if tool.Annotations.OpenWorld != wantOpenWorld || tool.InputSchema["additionalProperties"] != false {
 			t.Fatalf("unsafe schema/annotation: %+v", tool)
 		}
@@ -231,7 +231,7 @@ func TestMCPSessionless20260728(t *testing.T) {
 		} `json:"result"`
 	}
 	w = mcpPost20260728(t, f, "tools/list", "", nil, true)
-	if err := json.Unmarshal(w.Body.Bytes(), &list); err != nil || w.Code != 200 || list.Result.ResultType != "complete" || len(list.Result.Tools) != 16 {
+	if err := json.Unmarshal(w.Body.Bytes(), &list); err != nil || w.Code != 200 || list.Result.ResultType != "complete" || len(list.Result.Tools) != 22 {
 		t.Fatalf("tools/list: %d %s (%v)", w.Code, w.Body, err)
 	}
 	linked := 0
@@ -314,7 +314,7 @@ func TestMCPOfficialSDKClientAndRevocation(t *testing.T) {
 	}
 	defer session.Close()
 	tools, err := session.ListTools(ctx, nil)
-	if err != nil || len(tools.Tools) != 16 {
+	if err != nil || len(tools.Tools) != 22 {
 		t.Fatalf("SDK ListTools: %v", err)
 	}
 	result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "server_info", Arguments: map[string]any{}})
@@ -787,7 +787,7 @@ func TestManagementKeyHeaderAlternatives(t *testing.T) {
 // TestMCPDocumentation exports only public contracts, never fixture credentials,
 // disk observations or a deployment's environment. testAPI uses smaller limits.
 func TestMCPDocumentation(t *testing.T) {
-	f := testAPIWithConfig(t, apiConfig{DefaultExpiryDays: defaultExpiryDays})
+	f := testAPIWithConfig(t, apiConfig{DefaultExpiryDays: defaultExpiryDays, DefaultComments: true})
 	w := mcpPost(t, f, "tools/list", map[string]any{})
 	var response struct {
 		Result struct {
@@ -806,7 +806,10 @@ func TestMCPDocumentation(t *testing.T) {
 		Upload map[string]int64
 		Expiry int    `json:"default_expiry_days"`
 		After  string `json:"default_after_expiry"`
-		Visits struct {
+		// DefaultComments and Comments are what the docs say about comments.
+		DefaultComments bool             `json:"default_comments"`
+		Comments        map[string]int64 `json:"comments"`
+		Visits          struct {
 			Recording bool `json:"recording"`
 			Country   struct {
 				Source string `json:"source"`

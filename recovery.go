@@ -60,6 +60,63 @@ func removeLeftovers(s *store, incoming string) {
 			}
 		}
 	}
+	removeViewLeftovers(s)
+}
+
+// removeViewLeftovers removes the commented copies that no manifest selects,
+// left in content trees by a crash. An unreadable release is left alone.
+func removeViewLeftovers(s *store) {
+	failed := func() { auditLine("recover", 500, "", "", "could not remove a crash leftover") }
+	unlock, err := s.lock()
+	if err != nil {
+		failed()
+		return
+	}
+	defer unlock()
+	entries, err := os.ReadDir(s.public)
+	if err != nil {
+		failed()
+		return
+	}
+	for _, e := range entries {
+		if !e.IsDir() || !validToken(e.Name()) {
+			continue
+		}
+		m, err := s.activeManifest(e.Name())
+		if err != nil {
+			continue
+		}
+		if m.Comments && !s.copyIntact(m) {
+			auditLine("recover", 500, "", "", "damaged commented copy")
+		}
+		container := filepath.Join(s.public, m.Token)
+		trees := []string{container}
+		revisions := filepath.Join(container, ".revisions")
+		if st, err := os.Lstat(revisions); err == nil && st.IsDir() {
+			old, err := os.ReadDir(revisions)
+			if err != nil {
+				failed()
+			}
+			for _, r := range old {
+				tree := filepath.Join(revisions, r.Name(), m.Token)
+				if st, err := os.Lstat(filepath.Dir(tree)); err != nil || !st.IsDir() || !validToken(r.Name()) {
+					continue
+				}
+				if st, err := os.Lstat(tree); err == nil && st.IsDir() {
+					trees = append(trees, tree)
+				}
+			}
+		}
+		for _, tree := range trees {
+			selected := ""
+			if tree == s.releaseDir(m) {
+				selected = m.View
+			}
+			if err := removeViews(tree, func(name string) bool { return name != selected }); err != nil {
+				failed()
+			}
+		}
+	}
 }
 
 // stagingLeftover reports whether an entry of staging/ is the publisher's or

@@ -256,6 +256,35 @@ const tests = {
     }
   },
 
+  "shows the comments choice and passes on only what was asked": async () => {
+    for (const phone of PHONES) {
+      for (const [options, shown, badge, arg] of [
+        [{}, { comments: false }, null, undefined],
+        [{ password: PASSWORD }, { comments: true }, "Comments on", undefined],
+        [{ password: PASSWORD, comments: true }, { comments: true }, "Comments on", true],
+        [{ password: PASSWORD, comments: false }, { comments: false }, "Comments off", false],
+        [{ token: TOKEN22 }, { comments: true }, "Comments on", undefined],
+      ]) {
+        const name = JSON.stringify(options) + " " + JSON.stringify(shown);
+        const t = await setup({ phone, options, shown, put: () => ({ status: 201, json: releaseView(badge === "Comments on" ? { comments: true, comments_status: { enabled: true, open_comments: 0 } } : {}) }) });
+        const f = t.panel.frame;
+        assert.deepEqual(await f.locator(".badge", { hasText: "Comments" }).allTextContents(), badge ? [badge] : [], name);
+        await expectPhoneFit(t.panel, "pick " + name);
+        await pick(t, makeFile("site.zip", zipBytes));
+        const go = options.token ? updateBtn(f) : publishBtn(f);
+        await go.waitFor();
+        await expectPhoneFit(t.panel, "ready " + name);
+        await go.tap();
+        await f.locator("#result").waitFor();
+        assert.equal(t.begins[0].args.comments, arg, name);
+        assert.equal("comments" in t.begins[0].args, arg !== undefined, name);
+        assert.equal((await f.locator("#result").textContent()).includes("Comments on, 0 open"), badge === "Comments on", name);
+        await expectPhoneFit(t.panel, "done " + name);
+        await finish(t);
+      }
+    }
+  },
+
   "a .pdf always sends filename and offers no checkbox": async () => {
     const pdf = Buffer.concat([Buffer.from("%PDF-1.4\n"), randomBytes(3000)]);
     const t = await setup({ options: { spa: true } });

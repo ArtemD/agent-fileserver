@@ -14,6 +14,8 @@ OVERRIDE = "services:\n  caddy:\n    privileged: true\n"
 UPDATER = '    command: ["geoip-update"]\n'
 UPDATER_USER = '    user: "10003:10003"\n'
 UPDATER_NETWORK = "    networks: [geoip]\n"
+# The end of the body cap of the comments handle in routes.caddy.
+CAP = "max_size 2100KiB\n\t\t}\n"
 # name: (file, text to replace or None to append, new text, expected message)
 FAULTS = {
     "extra site, proxy": ("deploy/caddy/Caddyfile.proxy", "http://:8000 {", SITE + "http://:8000 {", "adds no route"),
@@ -21,7 +23,7 @@ FAULTS = {
                            "adds no route"),
     "extra route": ("deploy/caddy/routes.caddy", None, '\nrespond /debug "x" 200\n', "adds no route"),
     "extra proxy": ("deploy/caddy/routes.caddy", None, "\nreverse_proxy unix//run/agent-fileserver-api/http.sock\n",
-                    "reverse_proxy exactly four times"),
+                    "reverse_proxy exactly five times"),
     "widened front page matcher": ("deploy/caddy/routes.caddy", '.startsWith("/?")', '.startsWith("/")',
                                    "@frontpage must match only the raw target"),
     "widened favicon matcher": ("deploy/caddy/routes.caddy", '.startsWith("/favicon.ico?")',
@@ -30,6 +32,25 @@ FAULTS = {
                                 "rewrite * /_internal/authorize", "internal path /_internal/favicon"),
     "extra rewrite": ("deploy/caddy/routes.caddy", None, "\nrewrite * /_internal/authorize\n",
                       "must rewrite only for"),
+    "widened comments matcher": ("deploy/caddy/routes.caddy", '_fserver-comments(/.*)?)$', '_fserver.*)$',
+                                 "@comments must match only"),
+    "comments after the read-only rules": ("deploy/caddy/routes.caddy", "\t@comments path_regexp",
+                                           "\t@write not method GET HEAD\n\t@comments path_regexp",
+                                           "between /_upload and the read-only rules"),
+    "rewritten comments": ("deploy/caddy/routes.caddy", CAP, CAP + "\t\trewrite * /x\n",
+                           "comments handle must not rewrite"),
+    "wide comments body": ("deploy/caddy/routes.caddy", "max_size 2100KiB", "max_size 140MiB", "at 2100KiB"),
+    "comments CORS": ("deploy/caddy/routes.caddy", CAP, CAP + '\t\theader Access-Control-Allow-Origin "*"\n',
+                      "must add no CORS header"),
+    "comments helper header kept": ("deploy/caddy/routes.caddy", "\t\t\theader_up -X-Fserver-Content-Root\n", "",
+                                    "remove exactly Cookie"),
+    "comments header wildcard": ("deploy/caddy/routes.caddy", "header_up -X-Fserver-Cache-Control",
+                                 "header_up -X-Fserver-*", "remove exactly Cookie"),
+    "comment script not embedded": ("comments_http.go", "//go:embed ui/comments.js\n", "",
+                                    "must embed ui/comments.js"),
+    "comment script untested": ("tests/ui_comments.test.mjs", '"comments.js"', '"other.js"', "needs its browser test"),
+    "comment script not at phone widths": ("tests/ui_comments.test.mjs", "of PHONES)", "of [375])",
+                                           "at every PHONES width"),
     "no rollback test": (".github/workflows/test.yml", "run: make rollback-test", "run: true",
                          "CI must run make rollback-test"),
     "no old release tag": (".github/workflows/test.yml", " refs/tags/v0.12.0:refs/tags/v0.12.0", "",

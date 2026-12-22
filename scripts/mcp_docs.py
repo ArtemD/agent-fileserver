@@ -30,6 +30,12 @@ GUIDE = {
     "delete_release": "Permanently delete a release",
     "set_front_page": "Admin keys: choose where the domain's `/` sends visitors",
     "set_favicon": "Admin keys: set or remove the domain's `/favicon.ico`",
+    "set_comments": "Turn visitor comments of a password-protected release on or off",
+    "list_comments": "Read visitors' comments and replies, page by page",
+    "reply_comment": "Reply to a comment; visitors see it",
+    "resolve_comment": "Mark a comment resolved or open again",
+    "delete_comment": "Permanently delete a comment with its replies and screenshots",
+    "comment_screenshot": "Look at the screenshot attached to a comment",
 }
 SKILL = "skills/publish-release/SKILL.md"
 LABEL = "optional text without a trap; the skill says that updates keep it"
@@ -49,11 +55,14 @@ SKILL_OMITS = {
     "publish_files.label": LABEL,
     "upload_from_computer.label": LABEL,
     "list_visits.limit": "only how many visits it returns",
+    "list_comments.limit": "only how many threads one page returns",
+    "reply_comment.text": "the reply itself; the schema gives its length",
 }
 # Every other name the skill puts in a code span: result fields and fixed values.
 SKILL_TERMS = {
-    "bytes", "default_after_expiry", "delete", "expires_at", "hint", "incomplete", "keep",
-    "node_modules", "notice", "protected", "truncated", "updated_at", "viewer",
+    "bytes", "comments_status", "default_after_expiry", "default_comments", "delete",
+    "expires_at", "hint", "id", "incomplete", "keep", "next_cursor", "node_modules", "notice",
+    "pages_without_comments", "protected", "truncated", "updated_at", "viewer",
 }
 
 
@@ -111,6 +120,7 @@ def check_defaults(root, info):
         "FSERVER_DEFAULT_EXPIRY_DAYS": info["default_expiry_days"],
         "FSERVER_AFTER_EXPIRY": info["default_after_expiry"],
         # Compose and the service spell booleans in lower case.
+        "FSERVER_COMMENTS": str(info["default_comments"]).lower(),
         "FSERVER_RECORD_VISITS": str(info["visits"]["recording"]).lower(),
         "FSERVER_COUNTRY_SOURCE": info["visits"]["country"]["source"],
     }.items():
@@ -142,6 +152,7 @@ def limits(data):
     days = data["info"]["default_expiry_days"]
     expiry = f"{days} days" if days else "Never"
     after = {"keep": "Kept", "delete": "Deleted"}[data["info"]["default_after_expiry"]]
+    comments, on = data["info"]["comments"], "On" if data["info"]["default_comments"] else "Off"
     return f"""| Default | Value |
 |---|---|
 | New release expiry | {expiry} |
@@ -151,7 +162,11 @@ def limits(data):
 | Ticket lifetime | {duration(upload['ticket_seconds'])} |
 | Publishes per key across both paths | {inline['publish_limit']} per {duration(inline['publish_window_seconds'])} |
 | Inline download | {size(data['download'])} before base64 encoding |
-| Release list | Newest {data['list']:,} releases |"""
+| Release list | Newest {data['list']:,} releases |
+| Comments on new password-protected releases | {on} |
+| Comments per release | {comments['max_comments']:,} comments and replies, {comments['max_screenshots']:,} screenshots |
+| Comment length | {comments['max_text_characters']:,} characters, name {comments['max_name_characters']:,} |
+| Comment screenshot | {size(comments['max_screenshot_bytes'])}, {comments['max_screenshot_side_pixels']:,} pixels a side |"""
 
 
 def arguments(name, schema):

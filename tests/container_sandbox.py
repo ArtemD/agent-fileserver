@@ -1,21 +1,26 @@
 #!/usr/bin/env python3
 """Check the running compose stack's isolation and crash recovery; no secrets
-printed. It restarts the api service once. With visit recording on it publishes
-one fixture release under a fixture key, to see that its visit survives that
-restart, and deletes both again.
+printed. It restarts the api service once. It publishes fixture releases under a
+fixture key and deletes them again: one takes a comment with a screenshot, to
+see that the stored comments are private to the service, and with visit
+recording on another sees that its visit survives that restart.
 
 Run from the repository root against your own stack: python3 tests/container_sandbox.py
 Knobs: FSERVER_TEST_COMPOSE (shlex-split compose command, default `docker compose`),
 FSERVER_TEST_BASE, FSERVER_TEST_RESOLVE and FSERVER_TEST_ADMIN (mcp_fixture.py).
 """
 
+import base64
 import json
 import os
 from pathlib import Path
+import secrets
 import shlex
+import struct
 import subprocess
 import tempfile
 import time
+import zlib
 
 from mcp_fixture import MCPFixture
 
@@ -89,12 +94,72 @@ assert second.returncode != 0 and "another agent-fileserver service" in second.s
 assert run_in("api", " && ".join(f"test -e {p}" for p in LEFT.split())) == 0, "the refused service removed files"
 
 
+def curl(path, *args, headers=""):
+    """Status of one request; headers go through a pipe, never an argument."""
+    command = ["curl", "-q", "--silent", "--max-time", "20", "--path-as-is", "--output", os.devnull,
+               "--write-out", "%{http_code}", "--header", "@-", *args]
+    if RESOLVE:
+        command += ["--resolve", RESOLVE]
+    return subprocess.run([*command, BASE + path], input=headers, capture_output=True, text=True,
+                          check=True).stdout
+
+
+def chunk(kind, data):
+    return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+
+def stored_comments_are_private():
+    """Visitors write these files: only the service reads them, and only its
+    comment API, behind the release password, serves what is in them."""
+    password = secrets.token_urlsafe(18)
+    with tempfile.TemporaryDirectory(prefix="fserver-sandbox-") as work:
+        page = Path(work) / "index.html"
+        page.write_text("<!doctype html><title>Comment fixture</title>")
+        token = fixture.publish(page, password=password, comments=True)["token"]
+        picture = Path(work) / "screenshot.png"
+        picture.write_bytes(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 1, 1, 8, 2, 0, 0, 0))
+                            + chunk(b"IDAT", zlib.compress(bytes(4))) + chunk(b"IEND", b""))
+        auth = "Authorization: Basic " + base64.b64encode(("viewer:" + password).encode()).decode() + "\n"
+        write = auth + "X-Fserver-Comment: 1\n"
+        api = f"/{token}/_fserver-comments"
+        assert curl(api + "/screenshots", "--data-binary", "@" + str(picture),
+                    headers=write + "Content-Type: image/png\n") == "201", "a screenshot was refused"
+        # The id of the screenshot is the only file in the release's directory.
+        names = subprocess.check_output(
+            [*COMPOSE, "exec", "-T", "api", "ls", f"{DATA}/comments/{token}"], text=True).split()
+        assert len(names) == 1 and names[0].endswith(".png"), "the screenshot was not stored"
+        comment = Path(work) / "comment.json"
+        comment.write_text(json.dumps({"id": secrets.token_urlsafe(16), "name": "Sandbox", "text": "Fixture",
+                                       "page": "", "screenshot": names[0][:-len(".png")]}))
+        assert curl(api, "--data-binary", "@" + str(comment),
+                    headers=write + "Content-Type: application/json\n") == "201", "a comment was refused"
+    for path, mode in ((f"{DATA}/comments", "700"), (f"{DATA}/comments/{token}.json", "600"),
+                       (f"{DATA}/comments/{token}", "700"), (f"{DATA}/comments/{token}/{names[0]}", "600")):
+        stat = subprocess.check_output([*COMPOSE, "exec", "-T", "api", "stat", "-c", "%a %u:%g", path],
+                                       text=True).strip()
+        assert stat == mode + " 10001:10001", ("stored comments must be private to the service", stat)
+    assert run_in("caddy", f"ls {DATA}/comments || ls /srv/public/../comments") != 0, "Caddy can see comments"
+    assert run_in("caddy", f"ls /srv/public/{token}/comments") != 0, "comments are among the public files"
+    # Not over HTTP either, with the release password or without it.
+    for path in ("/comments/", f"/comments/{token}.json", f"/comments/{token}/{names[0]}",
+                 f"/{token}/comments/{token}.json", f"/{token}/../comments/{token}.json",
+                 f"/{token}/%2e%2e/comments/{token}.json"):
+        for headers in ("", auth):
+            status = curl(path, headers=headers)
+            assert status in ("401", "404"), ("stored comments are reachable over HTTP", status)
+    fixture.delete(token)
+    assert run_in("api", f"test ! -e {DATA}/comments/{token}.json && test ! -e {DATA}/comments/{token}") == 0, \
+        "deleting a release left its comments"
+    print("PASS comments: stored 0700/0600 for the service only, out of Caddy's reach, removed with the release")
+
+
 def visits(token):
     return fixture.tool("list_visits", {"token": token})["total"]["visits"]
 
 
 fixture = MCPFixture(BASE, RESOLVE, prefix="sandbox")
 try:
+    stored_comments_are_private()
     token = None
     if fixture.tool("server_info", {})["visits"]["recording"]:
         with tempfile.TemporaryDirectory(prefix="fserver-sandbox-") as work:

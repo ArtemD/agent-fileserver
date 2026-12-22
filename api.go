@@ -45,6 +45,10 @@ type apiConfig struct {
 	// DefaultAfterExpiry is stored on new releases published without
 	// after_expiry: keep (also when empty) or delete (FSERVER_AFTER_EXPIRY).
 	DefaultAfterExpiry string `json:"default_after_expiry"`
+	// DefaultComments turns comments on for new releases that have a visitor
+	// password and do not say (FSERVER_COMMENTS; the serve command defaults to
+	// on).
+	DefaultComments bool `json:"default_comments"`
 	// DisableVisits stops recording new visits (FSERVER_RECORD_VISITS=false).
 	DisableVisits bool `json:"-"`
 	// CountryFile is the local country database; empty takes the country from
@@ -68,6 +72,9 @@ type releaseView struct {
 	// stops working and how to change that. A publish whose link answers 404
 	// says so first.
 	Notice string `json:"notice,omitempty"`
+	// CommentsStatus is set on publish, set_comments and release_info results,
+	// worked out for each response and never stored.
+	CommentsStatus *commentsStatus `json:"comments_status,omitempty"`
 }
 
 // releaseViewOf builds every release view a response or record carries. now is
@@ -75,7 +82,7 @@ type releaseView struct {
 func releaseViewOf(m manifest, p accessPolicy, now time.Time) releaseView {
 	after, expired := m.afterExpiry(), m.expired(now)
 	// Every release a key sees is its own account's: the owner is not shown.
-	m.Owner, m.Revision, m.AfterExpiry = "", "", ""
+	m.Owner, m.Revision, m.View, m.AfterExpiry = "", "", "", ""
 	v := releaseView{manifest: m, Protected: p.Protected, AfterExpiry: after, Expired: expired}
 	if p.Protected {
 		v.Username = "viewer"
@@ -85,7 +92,9 @@ func releaseViewOf(m manifest, p accessPolicy, now time.Time) releaseView {
 
 // stored is the view as an idempotency record holds it.
 func (v releaseView) stored() releaseView {
-	v.AfterExpiry, v.Expired = "", false
+	// A repeated call reads the release again, so a record needs no choice of
+	// comments, and an older version would refuse the field.
+	v.AfterExpiry, v.Expired, v.Comments, v.CommentsStatus = "", false, false, nil
 	return v
 }
 
@@ -97,6 +106,10 @@ type listedRelease struct {
 	Protected *bool `json:"protected,omitempty"`
 	// Access is "unknown" when the access policy cannot be read.
 	Access string `json:"access,omitempty"`
+	// Comments shadows the embedded field, so that a release with open comments
+	// that are turned off says false. Both are absent when there is nothing.
+	Comments     *bool `json:"comments,omitempty"`
+	OpenComments *int  `json:"open_comments,omitempty"`
 }
 type apiRate struct {
 	count           int
@@ -118,6 +131,7 @@ type apiServer struct {
 	mcpAdmission      chan struct{}
 	mcpSmallAdmission chan struct{}
 	visits            *visitLog
+	comments          *commentStore
 	country           *countryReader // nil: the header is the source
 	ownHost           string         // the base URL hostname, never a referrer
 	tickets           map[[32]byte]uploadTicket
@@ -151,6 +165,9 @@ type uploadMetadata struct {
 	// AfterExpiry: nil is likewise the server default or the current choice.
 	// It is resolved only after hashing, so the digest is what the client sent.
 	AfterExpiry *string `json:"after_expiry,omitempty"`
+	// Comments: nil is the server default for a new release with a password,
+	// and keeps the choice on an update.
+	Comments *bool `json:"comments,omitempty"`
 }
 
 func newAPIServer(s *store, tokens *tokenStore, cfg apiConfig) (*apiServer, error) {
@@ -216,6 +233,11 @@ func newAPIServer(s *store, tokens *tokenStore, cfg apiConfig) (*apiServer, erro
 	a.ownHost = base.Hostname()
 	// serve starts it, once it holds the data directory lock.
 	if a.visits, err = newVisitLog(filepath.Join(s.root, "visits"), s.public, !cfg.DisableVisits, cfg.MinFreeBytes); err != nil {
+		return nil, err
+	}
+	// The commented copies are built by the store, against the same reserve.
+	s.minFree = cfg.MinFreeBytes
+	if a.comments, err = newCommentStore(filepath.Join(s.root, "comments"), s.public); err != nil {
 		return nil, err
 	}
 	// serve starts it too.
@@ -436,8 +458,9 @@ type apiResponse struct {
 	status    int
 	release   string
 	ambiguous bool
-	// revalidate lets caches keep the favicon and ask again (200 and 304 only).
-	revalidate bool
+	// revalidate is the cache policy of a 200 or 304 that caches may keep if they
+	// ask again every time: the favicon and what visitor comments serve.
+	revalidate string
 }
 
 func (w *apiResponse) WriteHeader(s int) {
@@ -449,8 +472,8 @@ func (w *apiResponse) WriteHeader(s int) {
 		if strings.Contains(w.Header().Get("Cache-Control"), "no-transform") {
 			cc = "no-store, no-transform"
 		}
-		if w.revalidate && (s == 200 || s == 304) {
-			cc = "public, no-cache"
+		if w.revalidate != "" && (s == 200 || s == 304) {
+			cc = w.revalidate
 		}
 		w.Header().Set("Cache-Control", cc)
 		w.ResponseWriter.WriteHeader(s)
@@ -557,6 +580,13 @@ func (a *apiServer) ServeHTTP(out http.ResponseWriter, r *http.Request) {
 		a.serveUpload(w, r, id, &agent)
 		return
 	}
+	// Visitor comments on a release with a password: the script and the only
+	// public writes besides uploads. They never manage a release.
+	if commentsPath(r.URL.Path) && r.Context().Value(internalCallKey{}) == nil {
+		operation = "comments"
+		a.serveComments(w, r, id)
+		return
+	}
 	// MCP is the only public management interface. The release core under
 	// /_api/v1 answers only in-process calls from the MCP adapter.
 	if r.URL.Path != "/mcp" && r.Context().Value(internalCallKey{}) == nil {
@@ -610,6 +640,10 @@ func (a *apiServer) ServeHTTP(out http.ResponseWriter, r *http.Request) {
 		apiJSON(w, 200, map[string]any{"version": buildVersion, "namespace": a.cfg.Namespace, "agent": identity.Label, "account": identity.Account,
 			"level": identity.Level, "domain": a.domainInfo(identity.Account),
 			"default_expiry_days": a.cfg.DefaultExpiryDays, "default_after_expiry": a.cfg.DefaultAfterExpiry, "disk": disk,
+			"default_comments": a.cfg.DefaultComments,
+			"comments": map[string]any{"max_comments": commentMaxStored, "max_screenshots": commentMaxScreenshots,
+				"max_name_characters": commentNameRunes, "max_text_characters": commentTextRunes,
+				"max_screenshot_bytes": commentImageInput, "max_screenshot_side_pixels": commentImageSide},
 			"visits": map[string]any{"recording": !a.cfg.DisableVisits, "max_visits": visitMaxStored, "max_days": visitMaxDays, "country": a.country.status()},
 			"limits": map[string]any{"max_upload_bytes": mcpLimits.MaxUploadBytes, "max_extract_bytes": mcpLimits.MaxExtractBytes, "max_entries": mcpLimits.MaxEntries, "min_free_bytes": a.cfg.MinFreeBytes, "min_free_inodes": minFreeInodes, "publish_limit": a.cfg.PublishLimit, "publish_window_seconds": 3600, "request_timeout_seconds": 170},
 			"upload": map[string]any{"max_bytes": a.cfg.MaxUploadBytes, "max_extract_bytes": a.cfg.MaxExtractBytes, "max_entries": a.cfg.MaxEntries, "ticket_seconds": int(uploadTicketTTL / time.Second), "max_pending_tickets": uploadMaxPending}})
@@ -671,6 +705,16 @@ func (a *apiServer) ServeHTTP(out http.ResponseWriter, r *http.Request) {
 		allow = "POST"
 	case "expiry":
 		allow = "PUT"
+	case "comments":
+		allow = "GET, PUT"
+	case "comments/reply":
+		allow = "POST"
+	case "comments/resolve":
+		allow = "PUT"
+	case "comments/delete":
+		allow = "DELETE"
+	case "comments/screenshot":
+		allow = "GET"
 	default:
 		apiError(w, 404, id, "not found")
 		return
@@ -702,13 +746,14 @@ func (a *apiServer) ServeHTTP(out http.ResponseWriter, r *http.Request) {
 				apiError(w, 500, id, "could not read release policy")
 				return
 			}
+			v.CommentsStatus = a.commentsStatus(r.Context(), m, v.Protected, false)
 			apiJSON(w, 200, v)
 		} else {
 			operation = "delete"
 			_, e = a.s.deleteReleaseConfirmed(token, confirmation)
 			// The store lock is free again. A failed deletion may have gone far
 			// enough; the worker keeps the records of a release still there.
-			a.visits.forget(token)
+			a.forget(token)
 			if errors.Is(e, errConfirmationChanged) {
 				apiError(w, 409, id, "release changed since confirmation")
 				return
@@ -739,6 +784,8 @@ func (a *apiServer) ServeHTTP(out http.ResponseWriter, r *http.Request) {
 	case "expiry":
 		operation = "expiry"
 		a.expiry(w, r, id, m, confirmation)
+	case "comments", "comments/reply", "comments/resolve", "comments/delete", "comments/screenshot":
+		operation = a.commentCore(w, r, id, m, identity, suffix)
 	}
 }
 
@@ -864,6 +911,9 @@ func (a *apiServer) checkLifecycle(meta uploadMetadata, account string, retry bo
 	if meta.AfterExpiry != nil && !validAfterExpiry(*meta.AfterExpiry) {
 		return 400, "after_expiry must be keep or delete"
 	}
+	if !retry && a.commentsNeedPassword(meta.Comments, meta.Password != "", meta.Token) {
+		return 400, errCommentsNeedPassword.Error()
+	}
 	return 0, ""
 }
 
@@ -980,6 +1030,10 @@ func (a *apiServer) list(w http.ResponseWriter, id, account string) {
 		} else {
 			item.Protected = &v.Protected
 		}
+		if open := a.comments.open(m.Token); m.Comments || open > 0 {
+			on := m.Comments
+			item.Comments, item.OpenComments = &on, &open
+		}
 		views = append(views, item)
 	}
 	out := map[string]any{"releases": views, "count": count, "total_bytes": total,
@@ -1061,6 +1115,9 @@ func (a *apiServer) password(w http.ResponseWriter, r *http.Request, id string, 
 	confirmation, _ := r.Context().Value(releaseConfirmationKey{}).(*releaseConfirmation)
 	if e = a.s.setPolicyConfirmed(m.Token, p, confirmation); errors.Is(e, errConfirmationChanged) {
 		apiError(w, 409, id, "release changed since confirmation")
+		return
+	} else if errors.Is(e, errCommentsPassword) {
+		apiError(w, 409, id, errCommentsPassword.Error())
 		return
 	} else if e != nil {
 		apiError(w, 500, id, "could not update release policy")
@@ -1285,6 +1342,7 @@ func (a *apiServer) publishSpool(ctx context.Context, w http.ResponseWriter, id 
 			return
 		}
 		view.Notice = publishNotice(a.s.rootWarning(ctx, current.Token, now), current, now)
+		view.CommentsStatus = a.commentsStatus(ctx, current, view.Protected, true)
 		apiJSON(w, 201, view)
 		return
 	}
@@ -1354,7 +1412,7 @@ func (a *apiServer) publishSpool(ctx context.Context, w http.ResponseWriter, id 
 	var intentMayExist bool
 	var intentErr error
 	opts := releaseOptions{Label: meta.Label, SPA: meta.SPA, Policy: &policy, Replace: meta.Token, Owner: identity.Account,
-		Confirmation: confirmation, BeforeActivate: func() error {
+		Confirmation: confirmation, Comments: meta.Comments, BeforeActivate: func() error {
 			// Before the record: a refused attempt leaves the key usable.
 			if !a.keyActive(identity.ID, time.Now()) {
 				return errKeyInactive
@@ -1366,6 +1424,10 @@ func (a *apiServer) publishSpool(ctx context.Context, w http.ResponseWriter, id 
 	// a password stays an explicit remove_password call.
 	if meta.Token != "" && meta.Password == "" {
 		opts.Policy = nil
+	}
+	// A new release takes the server default only when it has a password.
+	if meta.Comments == nil && meta.Token == "" && a.cfg.DefaultComments && policy.Protected {
+		opts.Comments = &a.cfg.DefaultComments
 	}
 	opts.ExpiresAt, opts.KeepExpiry, _ = a.expiresAt(meta.ExpiresInDays, meta.Token != "", time.Now())
 	// A new release takes the server default; an update keeps its own choice.
@@ -1381,13 +1443,17 @@ func (a *apiServer) publishSpool(ctx context.Context, w http.ResponseWriter, id 
 			apiError(w, 409, id, "release changed since confirmation")
 		case intentErr != nil:
 			apiError(w, 500, id, "could not persist publish intent")
-		case errors.Is(e, errNotActive):
+		case errors.Is(e, errNotActive) || errors.Is(e, errNotOwner):
 			apiError(w, 404, id, "release not found")
 		case errors.Is(e, errPolicyUnreadable):
 			apiError(w, 500, id, "could not read release policy")
 		case errors.Is(e, context.Canceled) || errors.Is(e, context.DeadlineExceeded):
 			apiError(w, 408, id, "request cancelled or timed out")
 		default:
+			if status, msg, ok := commentProblem(e); ok {
+				apiError(w, status, id, msg)
+				return
+			}
 			apiError(w, 500, id, "could not prepare confirmed publish")
 		}
 		return
@@ -1421,6 +1487,9 @@ func (a *apiServer) publishSpool(ctx context.Context, w http.ResponseWriter, id 
 		apiError(w, 500, id, "publish outcome is ambiguous; list your uploads before retrying")
 		return
 	}
+	// After the record: reading the pages takes a while, and a retry must find
+	// the outcome meanwhile.
+	view.CommentsStatus = a.commentsStatus(ctx, m, view.Protected, true)
 	apiJSON(w, 201, view)
 }
 func (a *apiServer) bodyError(w http.ResponseWriter, id string, e error) {
@@ -1551,6 +1620,44 @@ func authorizedURIToken(raw string) (token, rel string, slash, ok bool) {
 	}
 	return parts[0], strings.Join(parts[1:], "/"), p != trimmed, true
 }
+
+// checkViewer checks the visitor password of a request for a protected release.
+// Pages and comments share it, so they share the cache and the guess limit too.
+// It returns 0, or the status and error of the refusal.
+func (a *apiServer) checkViewer(r *http.Request, token string, p accessPolicy) (int, string) {
+	username, password, basicOK := "", "", false
+	if len(r.Header.Get("Authorization")) <= 1024 {
+		username, password, basicOK = r.BasicAuth()
+	}
+	if !basicOK || username != "viewer" || len(password) < 8 || len(password) > 72 || !utf8.ValidString(password) ||
+		strings.ContainsFunc(password, unicode.IsControl) {
+		return 401, "viewer authentication required"
+	}
+	cacheKey := a.viewerCacheKey(token, p.PasswordHash, username, password)
+	if a.cachedViewer(cacheKey) {
+		return 0, ""
+	}
+	// Cache hits bypass this budget. New login attempts are bounded before
+	// bcrypt; a shared-IP attacker may temporarily delay NEW logins for this
+	// release, but cannot knock out cached authenticated asset requests.
+	if !a.rate("viewer-guess:"+rateIP(r)+":"+token, 10, time.Minute, true) {
+		return 429, "new viewer login attempts temporarily limited"
+	}
+	valid := false
+	select {
+	case a.bcryptJobs <- struct{}{}:
+		valid = p.Check(username, password)
+		<-a.bcryptJobs
+	default:
+		return 429, "viewer authentication busy; retry shortly"
+	}
+	if !valid {
+		return 401, "viewer authentication required"
+	}
+	a.rememberViewer(cacheKey)
+	return 0, ""
+}
+
 func (a *apiServer) authorize(w http.ResponseWriter, r *http.Request, id string) {
 	if r.Method != "GET" && r.Method != "HEAD" {
 		methodError(w, id, "GET, HEAD")
@@ -1570,64 +1677,29 @@ func (a *apiServer) authorize(w http.ResponseWriter, r *http.Request, id string)
 	}
 	m, manifestErr := a.s.activeManifest(token)
 	p, policyErr := a.s.policy(token)
+	// A damaged commented copy is never replaced by the originals.
+	damaged := manifestErr == nil && m.Comments && !a.s.copyIntact(m)
 	unlock()
-	if manifestErr != nil || policyErr != nil || m.expired(time.Now()) {
+	// Comments are only ever behind a password; anything else is damage.
+	if manifestErr != nil || policyErr != nil || m.expired(time.Now()) || m.Comments && !p.Protected || damaged {
 		visitorError(w, 404, id, "link not found")
 		return
 	}
 	if p.Protected {
-		key := "viewer-guess:" + rateIP(r) + ":" + token
-		username, password, basicOK := "", "", false
-		if len(r.Header.Get("Authorization")) <= 1024 {
-			username, password, basicOK = r.BasicAuth()
-		}
-		shaped := basicOK && username == "viewer" && len(password) >= 8 && len(password) <= 72 && utf8.ValidString(password)
-		if shaped {
-			for _, c := range password {
-				if unicode.IsControl(c) {
-					shaped = false
-					break
-				}
+		if status, problem := a.checkViewer(r, token, p); status != 0 {
+			if status == 401 {
+				w.Header().Set("WWW-Authenticate", `Basic realm="fserver-`+token+`", charset="UTF-8"`)
 			}
-		}
-		valid := false
-		if shaped {
-			cacheKey := a.viewerCacheKey(token, p.PasswordHash, username, password)
-			valid = a.cachedViewer(cacheKey)
-			if !valid {
-				// Cache hits bypass this budget. New login attempts are bounded before
-				// bcrypt; a shared-IP attacker may temporarily delay NEW logins for this
-				// release, but cannot knock out cached authenticated asset requests.
-				if !a.rate(key, 10, time.Minute, true) {
-					visitorError(w, 429, id, "new viewer login attempts temporarily limited")
-					return
-				}
-				select {
-				case a.bcryptJobs <- struct{}{}:
-					valid = p.Check(username, password)
-					<-a.bcryptJobs
-				default:
-					visitorError(w, 429, id, "viewer authentication busy; retry shortly")
-					return
-				}
-				if valid {
-					a.rememberViewer(cacheKey)
-				}
-			}
-		}
-		if !valid {
-			w.Header().Set("WWW-Authenticate", `Basic realm="fserver-`+token+`", charset="UTF-8"`)
-			visitorError(w, 401, id, "viewer authentication required")
+			visitorError(w, status, id, problem)
 			return
 		}
-
 		w.Header().Set("X-Fserver-Cache-Control", "private, no-store")
 	} else {
 		// Releases can be updated in place: caches may store public bytes but
 		// must revalidate (a cheap 304 with ETag), so an update shows at once.
 		w.Header().Set("X-Fserver-Cache-Control", "public, no-cache")
 	}
-	w.Header().Set("X-Fserver-Content-Root", m.contentRoot())
+	w.Header().Set("X-Fserver-Content-Root", m.servedRoot())
 	// Only an allowed request is a visit; offer never waits.
 	if visit, ok := newVisitEvent(r.Header, m, rel, slash, a.ownHost, time.Now()); ok {
 		// With a database the header is never used. The address is looked up only
@@ -1773,7 +1845,7 @@ func (a *apiServer) sweepExpiredUntil(ctx context.Context, now time.Time) (int, 
 		}
 		ok, e := a.s.deleteExpired(token, now)
 		if ok || e != nil {
-			a.visits.forget(token)
+			a.forget(token)
 		}
 		switch {
 		case e != nil:
@@ -1787,9 +1859,26 @@ func (a *apiServer) sweepExpiredUntil(ctx context.Context, now time.Time) (int, 
 	return deleted, errors.Join(errs...)
 }
 
+// forget drops the visits and comments of a release that was deleted. Both
+// keep the records of a release that is still there.
+func (a *apiServer) forget(token string) {
+	a.visits.forget(token)
+	if a.comments.forget(token) != nil {
+		auditLine("comments", 500, "", token, "could not remove comments")
+	}
+}
+
+// sweep is one round of the regular clean-up.
+func (a *apiServer) sweep(ctx context.Context, now time.Time) {
+	_, _ = a.sweepExpiredUntil(ctx, now)
+	if ctx.Err() == nil && a.comments.sweep(now) != nil {
+		auditLine("comments", 500, "", "", "could not clean up comments")
+	}
+}
+
 // runExpirySweeper sweeps at start and then every interval until ctx ends.
 func (a *apiServer) runExpirySweeper(ctx context.Context, interval time.Duration) {
-	_, _ = a.sweepExpiredUntil(ctx, time.Now())
+	a.sweep(ctx, time.Now())
 	t := time.NewTicker(interval)
 	defer t.Stop()
 	for {
@@ -1797,7 +1886,7 @@ func (a *apiServer) runExpirySweeper(ctx context.Context, interval time.Duration
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			_, _ = a.sweepExpiredUntil(ctx, time.Now())
+			a.sweep(ctx, time.Now())
 		}
 	}
 }

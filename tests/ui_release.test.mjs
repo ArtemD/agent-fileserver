@@ -60,6 +60,27 @@ await run("ui_release", {
     }
   },
 
+  "says when comments are on, with the open count, as text only": async () => {
+    for (const phone of PHONES) {
+      await withPanel({ phone, onCall: () => textResult(view({ comments: true, expires_at: null })) }, async (p) => {
+        const shown = () => p.frame.locator(".badge", { hasText: "Comments" }).allTextContents();
+        await p.toolResult(textResult(view({ protected: true, comments: true, comments_status: { enabled: true, open_comments: 12 } })));
+        await waitText(p, "Comments on, 12 open");
+        await expectPhoneFit(p, "comments on");
+        // set_expiry reports no count; the card keeps the one it showed.
+        await btn(p, "Keep forever").tap();
+        await waitText(p, "Never expires");
+        assert.deepEqual(await shown(), ["Comments on, 12 open"]);
+        await p.toolResult(textResult(view({ protected: true, comments: true })));
+        await p.frame.getByText("Comments on", { exact: true }).waitFor();
+        await expectPhoneFit(p, "comments on, count unknown");
+        await p.toolResult(textResult(view({ label: "Off", comments_status: { enabled: false, open_comments: 3, reason: "off" } })));
+        await waitText(p, "Off");
+        assert.deepEqual(await shown(), []);
+      });
+    }
+  },
+
   "reports its content height, grows and shrinks with it, never resends a size": () => withPanel({}, async (p) => {
     const waiting = await expectContentSize(p);
     await p.toolResult(textResult(view({ label: "My site" })));

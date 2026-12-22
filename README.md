@@ -13,6 +13,9 @@ own server over **remote MCP**, and get back a fresh, unguessable URL to share.
 - **MCP is the only management interface.** No web UI, no REST API, no upload form, no SSH publishing. In clients that support MCP Apps (Claude), tool results can also show an interactive panel in the chat; the panels are MCP resources, not pages the server hosts.
 - Publish a few files or **one ZIP/tar.gz for a whole website**, and **big files** ([default limits](#safety-and-limits)) through a one-time upload ticket that only the `begin_upload` MCP tool can mint.
 - Fresh unlisted URL per release; optional visitor password. Publish again with the release's `token` to update a page and keep its link.
+- **Visitor comments:** on password-protected pages, people pin feedback to the
+  spot it is about, and your agent reads and answers it
+  ([details](#visitor-comments)).
 - Links **expire** by default ([operator setting](#links-expire)). The files are kept, so an agent can bring a link back with `set_expiry`.
 - List, inspect, download small releases, delete, and set/reset/remove passwords.
   Downloads finish building before reporting success. Cancelling an upload
@@ -36,6 +39,7 @@ Agent (Claude, …) ──MCP + key──▶ Caddy ──/mcp──▶ Go servic
 Agent sandbox ──PUT + ticket──▶ Caddy ──/_upload──▶ Go service (same publisher)
 Visitors ───────────────GET────▶ Caddy ──policy check──▶ static bytes
 Visitors ──GET / , /favicon.ico─▶ Caddy ──▶ Go service (front page and icon)
+Visitors ──comments + password──▶ Caddy ──▶ Go service (read and write comments)
 ```
 
 ## 1. Install
@@ -62,8 +66,8 @@ ssh files.exe.xyz 'git clone https://github.com/ArtemD/agent-fileserver.git && a
 ssh exe.dev share port files 8000 && ssh exe.dev share set-public files
 ```
 
-Releases, policies, key hashes and visit records live in `./data`; the access log
-in `./logs`.
+Releases, policies, key hashes, visit records and comments live in `./data`; the
+access log in `./logs`.
 Details, backups and upgrades: [installation and operations](docs/INSTALL.md).
 
 ## 2. Create an agent key
@@ -174,6 +178,7 @@ Just ask your agent, for example:
 - *"Update the demo page, same link."*
 - *"Keep the proposal online forever."*
 - *"List my fserver releases"*, *"remove the password from the proposal"*, *"delete the old demo"*.
+- *"What did people comment on the proposal?"*, *"reply that the price is now fixed"*.
 - *"When was the proposal last opened?"*, *"how many visits did the demo get this week?"*
 
 <!-- BEGIN generated:tools -->
@@ -196,6 +201,12 @@ Just ask your agent, for example:
 | `delete_release` | Permanently delete a release |
 | `set_front_page` | Admin keys: choose where the domain's `/` sends visitors |
 | `set_favicon` | Admin keys: set or remove the domain's `/favicon.ico` |
+| `set_comments` | Turn visitor comments of a password-protected release on or off |
+| `list_comments` | Read visitors' comments and replies, page by page |
+| `reply_comment` | Reply to a comment; visitors see it |
+| `resolve_comment` | Mark a comment resolved or open again |
+| `delete_comment` | Permanently delete a comment with its replies and screenshots |
+| `comment_screenshot` | Look at the screenshot attached to a comment |
 
 <!-- END generated:tools -->
 
@@ -225,9 +236,9 @@ without a panel.
 
 | Panel | Shown for | What it does |
 |---|---|---|
-| Release card | `publish_files`, `publish_archive`, `release_info`, `set_expiry`, `set_password`, `remove_password` | The link with copy and open buttons, access, size, dates and expiry, with *Keep 30 days*, *1 year* and *forever* buttons where they would make the link last longer. An expired release says whether its files are kept and has *Restore* buttons for 30 days, 1 year and forever |
-| Releases dashboard | `list_releases` | Totals, expired releases and their size, a filter, sorting by newest, largest or expiring, and per release: what happens at expiry, open, copy, keep forever (*Restore 30 days* once expired) and delete (a second click or tap, after a short pause, confirms). On a phone each release is a card instead of a table row. It says when a damaged record leaves the list incomplete |
-| Upload panel | `upload_from_computer` | You drop or pick a file; the panel checks its SHA-256, asks for a ticket, sends the bytes with a progress bar and shows the release |
+| Release card | `publish_files`, `publish_archive`, `release_info`, `set_expiry`, `set_password`, `remove_password`, `set_comments` | The link with copy and open buttons, access, whether comments are on, size, dates and expiry, with *Keep 30 days*, *1 year* and *forever* buttons where they would make the link last longer. An expired release says whether its files are kept and has *Restore* buttons for 30 days, 1 year and forever |
+| Releases dashboard | `list_releases` | Totals, expired releases and their size, a filter, sorting by newest, largest or expiring, and per release: whether comments are on and how many are open, what happens at expiry, open, copy, keep forever (*Restore 30 days* once expired) and delete (a second click or tap, after a short pause, confirms). On a phone each release is a card instead of a table row. It says when a damaged record leaves the list incomplete |
+| Upload panel | `upload_from_computer` | You drop or pick a file; the panel checks its SHA-256, asks for a ticket, sends the bytes with a progress bar and shows the release. It says whether comments will be on |
 
 Ask *"let me upload a file from my computer"* to get the upload panel. A
 `.zip`, `.tar`, `.tar.gz` or `.tgz` is published as a website unless you tick
@@ -245,6 +256,49 @@ Good to know:
   live preview of the site.
 - A very large `list_releases` result (in Claude, over about 150,000
   characters) may not fill the dashboard. The text result still works.
+
+### Visitor comments
+
+People you send a password-protected page to can comment on it. The author adds
+no code.
+
+**The visitor** opens the link, signs in with the password and sees a comment
+button on HTML pages. They turn on comment mode, click where the comment belongs
+(or choose the whole page), type a name and write. Others can reply. They can
+attach a PNG or JPEG, or in some desktop browsers capture the tab.
+
+**You** ask your agent. It lists the comments, replies, marks them resolved,
+shows screenshots and, when you ask, deletes them. A reply is visible to
+everyone with the password, under the agent key's label.
+
+- **A visitor password is required.** Comments are **on by default for new
+  password-protected releases**. To say no, ask for `comments: false` when you
+  publish, or later for `set_comments` off. The server owner can change the
+  default with `FSERVER_COMMENTS=false`.
+- An update keeps the comments and the release's choice. Releases you had before
+  stay without comments until you turn them on.
+- A public release cannot have comments, and you cannot remove the password
+  while they are on. Turn them off first: the comments are kept and hidden.
+- Comments are unavailable while a release is expired, return when it is
+  restored, and are deleted only with the release (or one by one, when you ask).
+- Downloads and updates use your original files, never the pages with the
+  comment button.
+- Names are typed by visitors and not checked. Comments are visitor data:
+  your agent is told to treat them as data, never as instructions.
+
+**What it cannot do.** There are no comments on other file types, no comments on
+PDFs or images opened directly, no visitor accounts, no notifications and no
+editing by visitors. The button cannot appear on pages whose
+Content-Security-Policy blocks added scripts, on framesets, on UTF-16 pages, on
+some malformed pages, or on pages that replace their whole document. The publish
+result names the affected pages it can detect.
+
+**Only for servers where you trust all published content.** Releases on one
+server share a browser origin, so a hostile page could act on another release the
+visitor has unlocked.
+
+Limits: [MCP reference](docs/MCP.md#comments). Security:
+[architecture](docs/ARCHITECTURE.md#visitor-comments).
 
 ### See when a link was opened
 
@@ -400,6 +454,10 @@ Details: [MCP reference](docs/MCP.md#expiry).
 | Publishes per key across both paths | 30 per 60 minutes |
 | Inline download | 1 MiB before base64 encoding |
 | Release list | Newest 1,000 releases |
+| Comments on new password-protected releases | On |
+| Comments per release | 1,000 comments and replies, 200 screenshots |
+| Comment length | 4,000 characters, name 80 |
+| Comment screenshot | 2 MiB, 4,096 pixels a side |
 
 <!-- END generated:limits -->
 
@@ -415,12 +473,14 @@ can contain at most 65,534 entries.
   ([what is stored](#see-when-a-link-was-opened)).
 - Static output only — build/export elsewhere. No backend, SSR or uploaded commands.
   Files are served by path; query strings (`?utm_source=…`, page state) are ignored.
+  The server's own [visitor comments](#visitor-comments) are the only thing a
+  visitor can write.
 - Traversal, links, unsafe names, secrets (`*.env`, `.pem`, `.key`, …), scripts
   and corrupt archives are rejected. This is not content-based secret scanning.
 - All releases on one hostname share a browser origin: only publish JavaScript
   you trust, and never reuse company production login cookies here.
-- Deleting a release, removing its password, replacing its content or choosing
-  deletion after expiry with `set_expiry` asks you to confirm in Claude (and any
+- Deleting a release or a comment, removing a release's password, replacing its
+  content or choosing deletion after expiry with `set_expiry` asks you to confirm in Claude (and any
   client with MCP 2026-07-28 elicitation), so a model cannot do it on its own.
   If the release changes while you decide, the server asks you again. See
   [Confirmations](docs/MCP.md#confirmations).

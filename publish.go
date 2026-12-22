@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -48,6 +49,11 @@ type manifest struct {
 	// Revision selects immutable replacement content. Empty is the legacy tree.
 	// This private storage field is never included in a release view.
 	Revision string `json:"revision,omitempty"`
+	// Comments is the release's choice to take visitor comments.
+	Comments bool `json:"comments,omitempty"`
+	// View names the commented copy that visitors are served. Private, like
+	// Revision: never included in a release view.
+	View string `json:"view,omitempty"`
 }
 
 // account is the account that owns the release.
@@ -109,6 +115,12 @@ type store struct {
 	// expiryUnsynced: see syncManifests. The store lock orders its writers, but
 	// that is a file lock, which Go does not count as synchronisation.
 	expiryUnsynced atomic.Bool
+	// minFree is the disk reserve a commented copy must leave, set once by the
+	// API server.
+	minFree uint64
+	// The bytes and inodes of the commented copies being built, see roomForView.
+	viewMu                sync.Mutex
+	viewBytes, viewInodes uint64
 }
 
 func newStore(root, base string) (*store, error) {
@@ -241,7 +253,9 @@ func newToken() (string, error) {
 	return base64.RawURLEncoding.EncodeToString(b), nil
 }
 func validToken(t string) bool {
-	if len(t) != 22 {
+	// The second test is implied by the loop; it is spelled out because code
+	// scanning recognises it, and tokens name files.
+	if len(t) != 22 || strings.Contains(t, "..") {
 		return false
 	}
 	for _, c := range t {
@@ -350,6 +364,9 @@ func inspectSourceContext(ctx context.Context, source string) (_ *sourcePlan, er
 				return nil, e
 			}
 		}
+		if strings.EqualFold(p.name, reservedCommentsName) {
+			return nil, &sourceRefusal{entry: p.name, reason: reservedNameReason}
+		}
 		p.files = []sourceFile{{p.name, st}}
 		return p, nil
 	}
@@ -405,6 +422,9 @@ func inspectSourceContext(ctx context.Context, source string) (_ *sourcePlan, er
 				return e
 			}
 			rel := filepath.Join(dir, entry.Name())
+			if dir == "." && strings.EqualFold(entry.Name(), reservedCommentsName) {
+				return &sourceRefusal{entry: rel, reason: reservedNameReason}
+			}
 			info, e := dr.Lstat(entry.Name())
 			if e != nil {
 				return e
@@ -478,6 +498,9 @@ type releaseOptions struct {
 	BeforeActivate func() error
 	// Owner is the publishing account; empty means the default account.
 	Owner string
+	// Comments turns visitor comments on or off. nil means off on a new
+	// release and keeps the choice on an update.
+	Comments *bool
 }
 
 // stagedRelease is a validated, frozen private copy of a source, ready for the
@@ -486,6 +509,8 @@ type stagedRelease struct {
 	dir, name        string
 	single, hasIndex bool
 	files, bytes     int64
+	// view names the commented copy built inside dir, if any.
+	view string
 }
 
 // releaseURL is where m is served, built from the current base URL at
@@ -567,6 +592,10 @@ func (s *store) publishRelease(ctx context.Context, source string, o releaseOpti
 	if o.Replace != "" && !validToken(o.Replace) {
 		return m, "", fmt.Errorf("invalid token: expected exactly 22 base64url characters")
 	}
+	comments := o.Comments != nil && *o.Comments
+	if comments && o.Policy != nil && !o.Policy.Protected {
+		return m, "", errCommentsNeedPassword
+	}
 	r, err := s.stageRelease(ctx, source, o.SPA)
 	if err != nil {
 		return m, "", err
@@ -574,6 +603,20 @@ func (s *store) publishRelease(ctx context.Context, source string, o releaseOpti
 	// After activation the stage path is gone. A failed activation leaves
 	// only private staging to remove here.
 	defer removeStage(r.dir)
+	name := pendingView
+	if validToken(o.Replace) { // it names the copy's directory
+		name = o.Replace
+		if comments, err = s.updateNeedsView(ctx, o); err != nil {
+			return m, "", err
+		}
+	} else if o.Replace != "" {
+		comments = false // replaceLocked refuses it
+	}
+	if comments {
+		if err = s.stageView(ctx, r, name); err != nil {
+			return m, "", err
+		}
+	}
 	unlock, err := s.lockContext(ctx)
 	if err != nil {
 		return m, "", err
@@ -613,7 +656,11 @@ func (s *store) activateLocked(ctx context.Context, r *stagedRelease, o releaseO
 	if r.single {
 		m.OriginalFilename = r.name
 	}
+	m.Comments, m.View = r.view != "", r.view
 	m.URL = s.releaseURL(m)
+	if err = s.sealView(r, token); err != nil {
+		return m, err
+	}
 	if err = s.writeManifest(m); err != nil {
 		return m, err
 	}
@@ -688,6 +735,10 @@ func (s *store) replaceLocked(ctx context.Context, r *stagedRelease, o releaseOp
 		return manifest{}, err
 	}
 	m := old
+	if o.Comments != nil {
+		m.Comments = *o.Comments
+	}
+	m.View = r.view
 	m.Files, m.Bytes, m.SPA = r.files, r.bytes, o.SPA
 	m.SourceBasename = r.name
 	m.OriginalFilename = ""
@@ -711,6 +762,18 @@ func (s *store) replaceLocked(ctx context.Context, r *stagedRelease, o releaseOp
 				return old, errors.Join(errPolicyUnreadable, err)
 			}
 		}
+	}
+	if m.Comments {
+		if err = s.commentsAllowed(old.Token, o.Policy); err != nil {
+			return old, err
+		}
+	}
+	// The view was built from the choice before the lock.
+	if m.Comments != (r.view != "") {
+		return old, errCommentsBusy
+	}
+	if err = s.sealView(r, old.Token); err != nil {
+		return old, err
 	}
 	if !o.KeepExpiry {
 		m.ExpiresAt = o.ExpiresAt
@@ -1123,6 +1186,11 @@ func (s *store) activeManifest(token string) (manifest, error) {
 		if st, err = os.Lstat(s.releaseDir(m)); err != nil || !st.IsDir() {
 			return m, fmt.Errorf("content revision is not a real directory")
 		}
+	}
+	// Only the name: a damaged copy is refused where it is served, and must not
+	// keep the owner from updating, repairing or deleting the release.
+	if m.View != "" && !validToken(m.View) {
+		return m, fmt.Errorf("invalid commented copy")
 	}
 	m.URL = s.releaseURL(m)
 	return m, nil

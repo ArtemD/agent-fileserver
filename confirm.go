@@ -72,6 +72,8 @@ type confirmTarget struct {
 	// look up and the options the prompt names.
 	Key     string
 	Options publishOptions
+	// Comment is what delete_comment shows, covered by Arguments.
+	Comment *commentPrompt
 }
 
 // releaseConfirmation identifies the manifest and access policy together. It
@@ -224,6 +226,17 @@ func (a *apiServer) confirmPrompt(t confirmTarget, v manifest) (message, checkbo
 	case "remove_password":
 		return fmt.Sprintf("Remove the visitor password from %s? Anyone with the link %s can then open it.", name, v.URL),
 			"Yes, make it public"
+	case "delete_comment":
+		c := t.Comment
+		replies := ""
+		switch {
+		case c.replies == 1:
+			replies = " and its 1 reply"
+		case c.replies > 1:
+			replies = fmt.Sprintf(" and its %d replies", c.replies)
+		}
+		return fmt.Sprintf("Delete the comment by %q%s permanently from %s at %s? It cannot be restored. The comment says: %q",
+			confirmLabel(c.name), replies, name, v.URL, confirmLabel(c.text)), "Yes, delete it"
 	}
 	o := t.Options
 	if t.Tool == "set_expiry" {
@@ -246,6 +259,13 @@ func (a *apiServer) confirmPrompt(t confirmTarget, v manifest) (message, checkbo
 		"Links stay under %s/%s/, but the exact page or file link can change.", name, a.s.baseURL, t.Token)
 	if o.Password != nil {
 		message += " A new visitor password will be set."
+	}
+	if o.Comments != nil && *o.Comments != v.Comments {
+		if *o.Comments {
+			message += " Visitor comments will be turned on."
+		} else {
+			message += " Visitor comments will be turned off; the existing ones are kept and hidden."
+		}
 	}
 	// The choice in force after the update: the one given, else the current one.
 	after := v.afterExpiry()
@@ -345,6 +365,10 @@ func (a *apiServer) mcpConfirm(ctx context.Context, t confirmTarget, digest func
 	if failure != "" && !unreadable {
 		return ctx, mcpFailure(failure)
 	}
+	// Refused whatever the answer, so not asked.
+	if t.Tool == "remove_password" && v.Comments {
+		return ctx, mcpFailure(errCommentsPassword.Error())
+	}
 	t.Release = snapshot
 	if digest != nil {
 		t.Arguments = digest()
@@ -367,6 +391,9 @@ func (a *apiServer) mcpConfirm(ctx context.Context, t confirmTarget, digest func
 	// and no new expiry revives it.
 	if t.Key != "" && t.Options.ExpiresInDays == nil && v.expired(now) {
 		return ctx, mcpFailure("release not found")
+	}
+	if t.Key != "" && a.commentsNeedPassword(t.Options.Comments, t.Options.Password != nil, t.Token) {
+		return ctx, mcpFailure(errCommentsNeedPassword.Error())
 	}
 	if failure != "" && t.Tool != "delete_release" {
 		return ctx, mcpFailure(failure)

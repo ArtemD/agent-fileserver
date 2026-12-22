@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"os"
@@ -356,5 +358,24 @@ func TestManagementStaleSocketRecoveryAndHealthcheck(t *testing.T) {
 	}
 	if healthcheck(filepath.Join(dir, "missing.sock")) == nil {
 		t.Fatal("healthcheck passed without a service")
+	}
+}
+
+func TestEnvComments(t *testing.T) {
+	const name = "FSERVER_COMMENTS"
+	for value, want := range map[string]string{"": "true", "true": "true", "false": "false", "True": "", "0": "", " true": ""} {
+		t.Setenv(name, value)
+		on, err := envSwitch(name)
+		if want == "" && (err == nil || !strings.Contains(err.Error(), name)) || want != "" && (err != nil || fmt.Sprint(on) != want) {
+			t.Errorf("%q: %v %v", value, on, err)
+		}
+	}
+	// The service refuses to start rather than guess.
+	t.Setenv(name, "off")
+	t.Setenv("FSERVER_ROOT", t.TempDir())
+	t.Setenv("FSERVER_BASE_URL", "https://files.example.com")
+	err := runManagement([]string{"serve", "--socket", filepath.Join(t.TempDir(), "s"), "--token-file", filepath.Join(t.TempDir(), "tokens.json")}, io.Discard, io.Discard)
+	if err == nil || !strings.Contains(err.Error(), name) {
+		t.Fatal(err)
 	}
 }

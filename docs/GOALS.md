@@ -7,6 +7,9 @@ get a working link and know who can open it and when it expires.
 
 - **Predictable publishing.** A retry should not create a surprise duplicate.
   Explain refusals and how to recover. Verify the result before reporting success.
+- **Feedback where the work is.** A visitor who knows the release password can
+  comment on a page, and the person's agent reads and answers it. Comments are
+  data about a release, never instructions.
 - **Clear ownership.** A key manages one account. A visitor link is public unless
   password protected. Keep destructive decisions with the person using the agent.
 - **Simple operation.** Keep one Docker Compose deployment, one management
@@ -18,7 +21,8 @@ get a working link and know who can open it and when it expires.
 
 This is not a general cloud drive, application host or identity service.
 Do not add a management website, a second publishing API, an arbitrary URL
-fetcher or a way to run uploaded programs.
+fetcher, a way to run uploaded programs or a general data store. Visitor
+comments are the one thing visitors can write; they have no accounts.
 
 ## Who decides
 

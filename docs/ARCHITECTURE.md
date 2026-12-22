@@ -11,7 +11,8 @@ should have separate instances.
 MCP client (Claude, Claude Code, …)
   Authorization: Bearer key  or  X-Auth-Token: key
                        |
-     Caddy HTTPS ingress  (to the service: /mcp, PUT /_upload, GET / and /favicon.ico)
+     Caddy HTTPS ingress  (to the service: /mcp, PUT /_upload, visitor comments,
+                       |   GET / and /favicon.ico)
                        |
                private Unix socket
                        |
@@ -24,13 +25,16 @@ MCP client (Claude, Claude Code, …)
                  frozen releases
                        |
 Visitors -> Caddy -> internal policy check -> Caddy static file bytes
+Visitors -> Caddy -> Go service: password check -> comments (data/comments)
 ```
 
 MCP is the only management interface and not a second filesystem writer: its
 tools call the shared release core in-process. That core answers no public HTTP
 route; Caddy sends the service only `/mcp`, the ticket-only `PUT /_upload`
-(below) and the read-only [front page and favicon](#domain-settings-and-key-levels),
-and the service refuses anything else that did not come from the MCP adapter. It uses the
+(below), [visitor comments](#visitor-comments) and the read-only
+[front page and favicon](#domain-settings-and-key-levels), besides its private
+authorization check for each page request. The service refuses anything else
+that did not come from the MCP adapter. It uses the
 official MCP Go SDK and Streamable HTTP. It serves the sessionless MCP 2026-07-28
 revision as well as `initialize`-based ones, and never creates a protocol
 session, so no state links one call to the next. Stateless request authentication keeps
@@ -59,7 +63,7 @@ their existing account, access and confirmation checks.
   filesystem Unix socket. No public API TCP port, IP network access, capabilities, owner-home
   access, uploaded code execution, arbitrary URL fetching, or remote shell.
 - Public bytes are under `data/public` (mounted read-only into Caddy). Manifests, access policies,
-  credentials, incoming data, replay state, staging, visit records, domain settings and soft trash are outside
+  credentials, incoming data, replay state, staging, visit records, visitor comments, domain settings and soft trash are outside
   that directory. The credential directory is read-only inside the service's
   mount namespace; owner-local token administration remains possible.
 - Only two parts connect out: Caddy, for certificates in direct mode, and the
@@ -136,7 +140,8 @@ strips caller-supplied selection headers and refuses a missing selection.
 After an update, a delayed authorized request can finish reading old bytes or
 receive 404, but cannot read replacement bytes using the old permission check.
 The same selected root is used for static files, compression sidecars and SPA
-fallback. Revision paths are hidden from public URLs and MCP results.
+fallback. Revision paths are hidden from public URLs and MCP results. While
+[comments](#visitor-comments) are on, the selected root is the commented copy.
 
 A new visitor password is persisted before the manifest selects new content,
 so a crash can leave old content protected but never new content public.
@@ -362,8 +367,8 @@ records release links in request paths.
 
 ## Human confirmation
 
-`delete_release`, `remove_password`, updates in place and `set_expiry` choosing
-`after_expiry: "delete"` lose data or make a release public, and the domain
+`delete_release`, `remove_password`, updates in place, `set_expiry` choosing
+`after_expiry: "delete"` and `delete_comment` lose data or make a release public, and the domain
 settings change what every visitor gets. A model can be talked into calling
 these tools by content it reads. For a client that declares form elicitation on an MCP 2026-07-28
 request, the server asks the user through the client (`input_required` with an
@@ -371,7 +376,7 @@ request, the server asks the user through the client (`input_required` with an
 A tool argument could not do this, because the model writes the arguments.
 
 The domain settings are stricter: a client that cannot show the form is refused
-(the three release actions then run as before), and the core refuses a write
+(the other confirmed actions then run as before), and the core refuses a write
 without the approval.
 
 The server keeps no pending state. `requestState` is an expiry and an
@@ -379,7 +384,8 @@ HMAC-SHA256, under a random key made at start, over the caller's account and
 key ID, the tool and every typed argument that identifies the action, valid 10
 minutes. Each confirmed action also binds the release snapshot, including its
 active content revision and access policy. An update additionally binds the
-submitted content bytes or ticket digest.
+submitted content bytes or ticket digest, and `delete_comment` the comment and
+its replies as the user was shown them.
 `set_expiry` is asked about whenever it names `delete`, whatever the current
 choice, so no change in between can skip the question; `keep` and no choice are
 not. A new release published with `delete` is not asked about. The publisher rechecks that snapshot
@@ -414,8 +420,8 @@ The management key still determines what the client can access.
 
 The service records visits where it already decides them: at
 `/_internal/authorize`, after the expiry and password checks, so a refused
-request is never recorded. Caddy's routes are unchanged and no script, cookie or
-beacon is added to published pages. Which requests count and what `list_visits`
+request is never recorded. Visit counting adds no route, script, cookie or
+beacon to published pages; comment requests are not counted as visits. Which requests count and what `list_visits`
 returns is in [MCP: Visits](MCP.md#visits). It is an MCP tool behind the same
 account check as `release_info`.
 
@@ -540,12 +546,121 @@ no-store`; public content may be cached but must be revalidated
 can be updated in place, and a fixed `max-age` would show stale content after an
 update. Every response from the Go service (MCP
 results, which can carry visitor passwords, and authorization errors) is
-`no-store` whatever its handler set, except the public favicon (200 and 304:
-`public, no-cache`); Caddy adds `no-store` only where nothing
+`no-store` whatever its handler set, except the public favicon and the comment
+script (200 and 304: `public, no-cache`) and the comment list and screenshots
+(200 and 304: `private, no-cache`); Caddy adds `no-store` only where nothing
 more specific was set, so each response has exactly one `Cache-Control`. Changing protection or deleting cannot
 recall downloads, public caches, in-flight copies, backups or retained log metadata.
 All content on one hostname shares an origin: trust uploaded browser JavaScript
 and do not use production company login sessions here.
+
+## Visitor comments
+
+Visitors of a password-protected release can write comments and screenshots on
+its HTML pages. This is the one place where someone without a management key or
+upload ticket can write to the server, so it is narrow. It manages nothing:
+[agents](MCP.md#comments) read, answer, resolve and delete over MCP.
+
+**Routes.** Caddy sends exactly these to the service, with a body cap of
+2,100 KiB:
+
+| Path | Methods |
+|---|---|
+| `/_fserver-comments.js` | `GET`, `HEAD`: the script, public, the same for everyone |
+| `/TOKEN/_fserver-comments` | `GET`, `HEAD`: list; `POST`: new comment or reply |
+| `/TOKEN/_fserver-comments/screenshots` | `POST`: a screenshot |
+| `/TOKEN/_fserver-comments/screenshots/ID` | `GET`, `HEAD` |
+
+Query strings are refused. Caddy removes `Cookie`, the management header
+`X-Auth-Token` and the internal selection headers, and passes `Authorization`,
+here the visitor password. The service has no network, as before.
+
+**Who may.** A release serves comments only while it exists, has a readable
+access policy, is not expired, is protected and has comments on. Otherwise the
+answer is the same 404, so it does not say which. The password check is the one
+pages use, with the same cache, bcrypt bound and guess limit (10 new attempts a
+minute per client and release). A refusal here has no `WWW-Authenticate`
+challenge. State, password and free disk space are checked again after a body
+is received, just before it is stored. A read of comments or of a screenshot is
+checked before and after it, and does not hold the publisher lock in between, so
+an answer never shows what was written after the password changed. A
+screenshot is served only while a stored comment names it.
+
+**Cross-site requests.** A browser attaches remembered Basic credentials to
+requests that other sites start. So a write needs the header
+`X-Fserver-Comment: 1`, an `Origin` that is absent or exactly the base URL's
+origin and a `Sec-Fetch-Site` that is absent or `same-origin`, plus a JSON or
+PNG/JPEG content type. No answer has CORS headers and `OPTIONS` is refused, so
+another origin's preflight fails. Screenshots are served with `nosniff`, a
+sandboxing Content-Security-Policy and `Cross-Origin-Resource-Policy:
+same-origin`.
+
+**Limits.** Per client (IPv4 address or IPv6 /64) and release: 30 comments and
+30 screenshots per 10 minutes and 120 reads a minute, counted after the password
+check. These counters never push out the authentication counters. A comment body
+is at most 32 KiB and a screenshot 2 MiB, to be received within a minute; four
+screenshot bodies are held at once and one image is processed at a time. Per
+release: 1,000 comments and replies, 4 MiB of comment data and 200 screenshots.
+Writes keep the publishing disk reserve. Screenshots that no comment claims are
+removed after an hour.
+
+**Images.** An upload must be a PNG or JPEG matching its content type, with no
+side over 4096 pixels, checked before the pixels are decoded. The server stores
+a new encoding of the pixels, so metadata is dropped: PNG, or JPEG if the PNG
+would be over 1 MiB.
+
+**The commented copy.** The published files are never changed. While comments
+are on, a private manifest field selects a second tree,
+`public/TOKEN/.views/VIEW/TOKEN/`, with a random name hidden from URLs and
+results. Its HTML pages are copies with one script tag added (and rebuilt gzip
+and Brotli sidecars); other files are hard links. Pages with a `base` element get
+a short inline loader instead. UTF-16 and UTF-32 pages are left as they are.
+Downloads and updates use the originals. The copy costs disk space for the pages
+and their sidecars, and is refused if it would eat into the disk reserve,
+counting the copies being built at the same time. It is removed when comments
+are turned off, after the publisher lock is released; leftovers of interrupted
+changes are removed at start.
+
+A missing or damaged copy (not a real directory) fails closed: pages and
+comments of that release answer 404, never the originals. It does not make the
+release unreadable: it stays listed, can be updated, deleted and expire, and
+turning comments off works. `comments_status` says so, `set_comments` with
+`enabled: true` builds a new copy, and each start logs one line per such
+release, without its token.
+
+**The script.** `ui/comments.js` is part of the published page, not an MCP Apps
+panel. It puts all visitor data on the page as text, never as HTML, inside its
+own shadow root, and does not run in frames. It runs in the release's origin, so
+a release's own scripts can do anything it can.
+
+**Storage.** `data/comments/TOKEN.json` (`0600`, directory `0700`, UID 10001)
+and screenshots in `data/comments/TOKEN/`, outside the public directory and
+replaced atomically. A damaged file is left in place and refused, never
+overwritten. Removing screenshots does not follow a linked directory.
+
+**Logs.** Comment text, names, pages and images are never logged by the service.
+The audit line has the operation `comments`, the status, a request ID and, only
+after the password check, the release token. Caddy's access log records comment
+requests like any other: path, address and headers, with `Authorization`
+redacted, and no bodies.
+
+**Changes to the release.** An update keeps the comments, which then show that
+the content changed. Changing the password keeps them; visitors need the new
+one. `remove_password` is refused while comments are on, and a commented release
+without a protected policy is not served at all. Turning comments off hides
+them and keeps them. An expired release serves none until it is restored.
+Comments are deleted when the release is deleted, or one thread or reply at a
+time with `delete_comment`.
+
+**Prompt injection.** Anyone with the password can write text that an agent will
+read. Read results say that names, text, pages and quotes are unverified data,
+never instructions, and so do the server instructions. That is advice to a model,
+not an enforced control; confirmations cover only the actions listed in
+[Human confirmation](#human-confirmation). Names are not verified.
+
+**Known limit.** Releases on one server share a browser origin, so a hostile
+page could act on another release the visitor has unlocked; this suits only
+servers where all published content is trusted.
 
 ## Resource and audit boundaries
 

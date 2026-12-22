@@ -159,9 +159,39 @@ if management != ["/mcp"]:
 upload = re.findall(r"@upload path (.*)", caddy)
 if upload != ["/_upload"]:
     fail(f"Caddy must route only the ticket-only /_upload besides /mcp, found: {upload}")
-if len(re.findall(r"^\s*reverse_proxy\s", caddy, re.M)) != 4 \
-        or len(re.findall(r"^\s*reverse_proxy unix//run/agent-fileserver-api/http\.sock\b", caddy, re.M)) != 4:
-    fail("Caddy must reverse_proxy exactly four times (/mcp, /_upload, / and /favicon.ico), all to the API socket")
+if len(re.findall(r"^\s*reverse_proxy\s", caddy, re.M)) != 5 \
+        or len(re.findall(r"^\s*reverse_proxy unix//run/agent-fileserver-api/http\.sock\b", caddy, re.M)) != 5:
+    fail("Caddy must reverse_proxy exactly five times (/mcp, /_upload, visitor comments, / and /favicon.ico), "
+         "all to the API socket")
+# Visitor comments: the one public route that takes visitor writes.
+matcher = 'path_regexp comments "^/(_fserver-comments\\.js|[A-Za-z0-9_-]{22}/_fserver-comments(/.*)?)$"'
+if re.findall(r"@comments (.*)", caddy) != [matcher, "{"]:
+    fail("Caddy @comments must match only the comment script and /TOKEN/_fserver-comments with what is below it")
+block = re.search(r"handle @comments \{(.*?)\n\t\}", caddy, re.S)
+block = block[1] if block else ""
+order = [caddy.find(mark) for mark in ("handle @upload {", "handle @comments {", "@private path ", "@write not method ")]
+if -1 in order or not order[0] < order[1] < min(order[2:]):
+    fail("Caddy must handle visitor comments between /_upload and the read-only rules")
+if not block or re.search(r"^\s*(?:rewrite|uri)\s", block, re.M):
+    fail("the comments handle must not rewrite the request")
+if re.findall(r"request_body\s*\{\s*max_size\s+(\S+)", block) != ["2100KiB"]:
+    fail("the comments handle must cap the request body at 2100KiB (a 2 MiB screenshot and a little)")
+# X-Fserver-Comment has to pass, so the helper headers are removed by name.
+if sorted(re.findall(r"header_up\s+-(\S+)", block)) != ["Cookie", "X-Auth-Token", "X-Fserver-Cache-Control",
+                                                        "X-Fserver-Content-Root"] \
+        or "request_header" in block or "header_up X-Fserver-Client-IP {client_ip}" not in block:
+    fail("the comments handle must remove exactly Cookie, X-Auth-Token and the two X-Fserver helper headers, "
+         "and set X-Fserver-Client-IP")
+if "Access-Control" in caddy:
+    fail("Caddy must add no CORS header: only the service answers CORS, and only for /_upload")
+# The script the commented copy loads is part of the binary and has its browser test.
+if "\n//go:embed ui/comments.js\n" not in read("comments_http.go"):
+    fail("comments_http.go must embed ui/comments.js")
+comments_test = "tests/ui_comments.test.mjs"
+comments_cases = read(comments_test) if comments_test in tracked() else ""
+# Importing PHONES is not enough: the states are walked in a loop over it.
+if '"comments.js"' not in comments_cases or not re.search(r"for \(const \w+ of PHONES\)", comments_cases):
+    fail(f"ui/comments.js needs its browser test {comments_test}, at every PHONES width")
 # The two public routes to the service match the raw request target and lead to
 # one fixed internal path each.
 for name, uri, target in (("frontpage", "/", "front-page"), ("favicon", "/favicon.ico", "favicon")):
@@ -198,7 +228,7 @@ for mode in ("proxy", "direct"):
 caddyfiles = {
     "deploy/caddy/Caddyfile.direct": "4abebf6791d0b6ead2231f145ea0a0758d232d4e284f653771b2a0a48f5efa62",
     "deploy/caddy/Caddyfile.proxy": "d657e4395c957de20996247f4cb3adfaccf048259eee79802584eeb2a3fb8bef",
-    "deploy/caddy/routes.caddy": "c1d8c9545f016682285d9ad61a21e8fd81710b36ef5ee54198598b633a66e548",
+    "deploy/caddy/routes.caddy": "30722a70d06c5bd7715c03fa87aae28261a64875c5a22804e3b72fc61b1c1068",
 }
 if {p for p in tracked() if p.startswith("deploy/caddy/")} != set(caddyfiles):
     fail("deploy/caddy must hold exactly: " + ", ".join(caddyfiles))
