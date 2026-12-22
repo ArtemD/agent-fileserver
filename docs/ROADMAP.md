@@ -8,6 +8,22 @@ disposable Mac test stack with a host-mounted data directory. Compare that
 result with a Docker volume before proposing a change. Linux CI alone cannot
 confirm a fix on macOS.
 
+## Open follow-ups
+
+Found while building and reviewing, not started, in no fixed order. The owner
+decides what moves up.
+
+- [#123](https://github.com/ArtemD/agent-fileserver/issues/123): the upload panel
+  does not pass the 404 notice and the password state to the agent.
+- [#124](https://github.com/ArtemD/agent-fileserver/issues/124): a failed update
+  can leave a new password on the old content.
+- [#125](https://github.com/ArtemD/agent-fileserver/issues/125): a retry can report
+  success for a release deleted at that moment.
+- [#126](https://github.com/ArtemD/agent-fileserver/issues/126): a test that depends
+  on machine speed, a wrong count and an unexplained log line.
+- [#127](https://github.com/ArtemD/agent-fileserver/issues/127): deployment paths
+  that CI validates but nobody has run on a real stack.
+
 ## Delivery milestones
 
 | Milestone | What landed | Evidence |
