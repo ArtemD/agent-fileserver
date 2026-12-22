@@ -57,16 +57,16 @@ an already running disposable test stack. Never set that flag on an install host
 | `deploy/caddy/` | `Caddyfile.proxy`, `Caddyfile.direct`, shared `routes.caddy` |
 | `scripts/exe-dev-up.sh` | One-shot setup on an exe.dev VM |
 | `Makefile` | Shared local and CI checks; live integration requires a disposable test host |
-| `scripts/mcp_docs.py` | Generate or check marked MCP tables and compare deployment defaults |
+| `scripts/mcp_docs.py` | Generate or check marked MCP tables, compare deployment defaults and check that the publishing skill names every tool and argument |
 | `scripts/test_check_consistency.py` | Puts faults into temporary copies and requires the guard to refuse them |
-| `scripts/test_mcp_docs.py` | Regression tests on temporary copies of the reference docs |
+| `scripts/test_mcp_docs.py` | Regression tests on temporary copies of the reference docs and the publishing skill |
 | `scripts/check_consistency.py` | CI guard for drift, hardening, forbidden files and doc links |
 | `scripts/pr_flow.py` | Local maintainer: open a PR, verify main rules, record independent review and merge the reviewed SHA |
 | `scripts/test_pr_flow.py` | Offline pull request and merge refusal tests |
 | `scripts/prepare_release.py` | Preview or apply only the release changelog heading and comparison links |
 | `scripts/test_prepare_release.py` | Offline version, upgrade note and changelog tests |
 | `scripts/check_release.py` | Verify main Tests and Security runs and jobs for the release SHA |
-| `scripts/check_commits.py` | Commit guard: issue link, message format, noreply emails, docs in sync |
+| `scripts/check_commits.py` | Commit guard: issue link, message format, noreply emails, docs and publishing skill in sync |
 | `.githooks/` | `commit-msg` and `pre-push` hooks that run `check_commits.py` |
 | `.github/workflows/` | `test.yml` (actionlint, commits, unit, live stack), `security.yml` (govulncheck, CodeQL, weekly), `release.yml` (tag push or manual run on main → tests → verify main checks → GitHub release) |
 | `.github/ISSUE_TEMPLATE/` | Bug, change and idea issue forms; vulnerabilities go to private advisories |
@@ -120,6 +120,17 @@ A change is not finished until **all** of these are updated in the same commit:
    users, operators or agents can notice also gets a line under `## [Unreleased]`
    in `CHANGELOG.md` (Added, Changed, Deprecated, Removed, Fixed, Security), with
    its issue link; say what to do when a client or operator must act.
+   **The publishing skill stays current.** Agents act on
+   `skills/publish-release/SKILL.md`, so it follows every change to how the app
+   works. Reread it against the change: would an agent that follows only the
+   skill now do something wrong, or miss something it needs? Update it in the
+   same commit, or say on its own line why it stays: `Skill: unchanged, <reason>`.
+   `check_commits.py` requires one of the two for root `.go` files except tests,
+   `ui/`, `deploy/caddy/` and `compose*.yaml`. Every tool, and every argument of
+   a tool the skill covers, is named in the skill or listed for that tool, with a
+   reason, in `SKILL_OMITS` in `scripts/mcp_docs.py`; other names the skill uses
+   are in `SKILL_TERMS`. `make docs-check` refuses the rest. The checks compare
+   names only, so whether the text is right needs a reader.
    **Upgrades stay current.** A change an operator or client must act on, or one
    that changes data, keys or what existing credentials can do, gets an
    `**Upgrading to the release with … (X.Y.Z):**` note in docs/INSTALL.md
@@ -278,6 +289,8 @@ owner approval. See [reviewed delivery](docs/TESTING.md#reviewed-delivery).
    with a public-safe summary and verification plan. Get an independent Opus
    code review of the exact PR head against the issue, including tests removed
    or weakened, CI, credentials, data compatibility and the approval boundary.
+   The review also checks the publishing skill against the changed behaviour, and
+   whether each `Skill: unchanged` reason is true.
    Fix findings and re-review each changed head. No reviewer available means
    stop before merging. Do not copy the private report to GitHub.
 

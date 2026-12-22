@@ -17,7 +17,11 @@ REVS are `git log` revisions, e.g. `origin/main..HEAD`. A commit passes when:
 - docs stay in sync: a commit that changes code (including ui/ and skills/),
   deployment, scripts or CI also changes README.md, AGENTS.md, SECURITY.md or
   docs/, or says why not on its own line:
-  `Docs: unchanged, <reason>`.
+  `Docs: unchanged, <reason>`;
+- the publishing skill stays in sync: a commit that changes how the app works
+  (root .go files except tests, ui/, deploy/caddy/ or compose*.yaml) also changes
+  skills/publish-release/SKILL.md, or says why not on its own line:
+  `Skill: unchanged, <reason>`. Removing docs or the skill does not count.
 Merge commits and GitHub bot commits (Dependabot) are exempt.
 
 --verify-issues also asks GitHub (via `gh api`, REST only) that each referenced
@@ -47,6 +51,9 @@ CODE = re.compile(r"^(?!.*_test\.go$)[^/]+\.go$|^(compose[^/]*\.yaml|Makefile|Do
                   r"|^(deploy|scripts|skills|ui|\.githooks|\.github)/")
 DOCS = re.compile(r"^(README|AGENTS|SECURITY)\.md$|^docs/")
 DOCS_WAIVER = re.compile(r"^Docs: unchanged, \S", re.M)
+PRODUCT = re.compile(r"^(?!.*_test\.go$)[^/]+\.go$|^compose[^/]*\.yaml$|^(ui|deploy/caddy)/")
+SKILL = "skills/publish-release/SKILL.md"
+SKILL_WAIVER = re.compile(r"^Skill: unchanged, \S", re.M)
 SCISSORS = "# ------------------------ >8 ------------------------"
 
 
@@ -88,11 +95,26 @@ def message_problems(message):
     return problems, issues
 
 
-def docs_problems(files, message):
-    if any(CODE.search(f) for f in files) and not any(DOCS.search(f) for f in files) \
+def changed_files(output):
+    """(all paths, removed paths) from `--name-status --no-renames -z`; a rename is a removal and an addition."""
+    fields = output.split("\0")
+    changes = list(zip(fields[1::2], fields[::2]))
+    return [path for path, _ in changes], {path for path, status in changes if status == "D"}
+
+
+def docs_problems(files, message, removed=()):
+    if any(CODE.search(f) for f in files) and not any(DOCS.search(f) for f in files if f not in removed) \
             and not DOCS_WAIVER.search(message):
         return ["changes code, deployment or CI but no docs: update README.md, AGENTS.md "
                 "or docs/ in the same commit, or add 'Docs: unchanged, <reason>'"]
+    return []
+
+
+def skill_problems(files, message, removed=()):
+    if any(PRODUCT.search(f) for f in files) and (SKILL not in files or SKILL in removed) \
+            and not SKILL_WAIVER.search(message):
+        return [f"changes how the app works but not the publishing skill: update {SKILL} "
+                "in the same commit, or add 'Skill: unchanged, <reason>'"]
     return []
 
 
@@ -200,7 +222,8 @@ def check_message_file(path):
         return 0
     message = strip_comments(Path(path).read_text(encoding="utf-8"))
     problems, _ = message_problems(message)
-    problems += docs_problems(git("diff", "--cached", "--name-only").split("\n"), message)
+    files, removed = changed_files(git("diff", "--cached", "--name-status", "--no-renames", "-z"))
+    problems += docs_problems(files, message, removed) + skill_problems(files, message, removed)
     problems += email_problems("author", ident_email("GIT_AUTHOR_IDENT"))
     problems += email_problems("committer", ident_email("GIT_COMMITTER_IDENT"))
     for p in problems:
@@ -221,8 +244,9 @@ def check_revisions(revs, verify):
         checked += 1
         problems, issues = message_problems(message)
         problems += email_problems("author", author) + email_problems("committer", committer)
-        files = git("diff-tree", "--no-commit-id", "--name-only", "-r", "--root", sha).split("\n")
-        problems += docs_problems(files, message)
+        files, removed = changed_files(
+            git("diff-tree", "--no-commit-id", "--name-status", "--no-renames", "-z", "-r", "--root", sha))
+        problems += docs_problems(files, message, removed) + skill_problems(files, message, removed)
         if github:
             for number in dict.fromkeys(issues):
                 problems += github.problems(number)
@@ -230,8 +254,49 @@ def check_revisions(revs, verify):
             print(f"FAIL {sha[:8]} {message.splitlines()[0][:50]!r}: {p}")
         failed += bool(problems)
     print(f"{'FAIL' if failed else 'PASS'}: {checked - failed}/{checked} commits pass"
-          f" (issue link{' to a templated issue' if verify else ''}, message format, noreply emails, docs in sync)")
+          f" (issue link{' to a templated issue' if verify else ''}, message format, noreply emails, docs and skill in sync)")
     return 1 if failed else 0
+
+
+def sync_rules_self_test(message):
+    """The hook and the range check both apply the docs and skill rules to renamed and oddly named files."""
+    global ROOT
+    import contextlib
+    import io
+    import tempfile
+    docs, skill = "Docs: unchanged, test\n", "Skill: unchanged, test\n"
+    ident = {"NAME": "Test", "EMAIL": "1+test@users.noreply.github.com"}
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")} | {"GIT_CONFIG_GLOBAL": os.devnull}
+    env |= {f"GIT_{role}_{k}": v for role in ("AUTHOR", "COMMITTER") for k, v in ident.items()}
+    saved_env, saved_root = dict(os.environ), ROOT
+    with tempfile.TemporaryDirectory() as tmp:
+        try:
+            os.environ.clear()
+            os.environ.update(env)
+            ROOT = Path(tmp)
+            text = ROOT / "message"
+            git("init", "-q")
+            for i, name in enumerate(("visits.go", "docs/old.md", SKILL, "ui/caf\u00e9.html")):
+                (ROOT / name).parent.mkdir(parents=True, exist_ok=True)
+                (ROOT / name).write_text(f"{i}\n" * 20)
+            git("add", "visits.go", "docs", "skills", "ui")
+            git("commit", "-q", "-m", "Start")
+            # Leaving the product, docs or skill by a rename must neither hide a change nor count as an update.
+            for old, new in (("visits.go", "visits_x_test.go"), ("docs/old.md", "ui/old.md"),
+                             (SKILL, "ui/skill.md"), ("ui/caf\u00e9.html", "tests.html")):
+                git("mv", old, new)
+                for trailers, refused in ((docs + skill, 0), (docs, 1), (skill, 1)):
+                    text.write_text(message + trailers)
+                    with contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(io.StringIO()):
+                        assert check_message_file(text) == refused, ("commit-msg", old, trailers)
+                        git("commit", "-q", "-F", str(text))
+                        assert check_revisions(["-1"], False) == refused, ("range", old, trailers)
+                    git("reset", "-q", "--soft", "HEAD~1")
+                git("reset", "-q", "--hard")
+        finally:
+            ROOT = saved_root
+            os.environ.clear()
+            os.environ.update(saved_env)
 
 
 def gh_lookup_self_test():
@@ -311,6 +376,15 @@ def self_test():
     assert not docs_problems(["api_test.go", "tests/mcp_live.py"], good)
     assert not docs_problems(["api.go"], good + "Docs: unchanged, internal rename only\n")
     assert not message_problems(good + "Docs: unchanged, internal rename only\n")[0]
+    for path in ("mcp.go", "ui/upload.html", "deploy/caddy/routes.caddy", "compose.yaml"):
+        assert skill_problems([path, "docs/MCP.md"], good), path
+        assert not skill_problems([path, "skills/publish-release/SKILL.md"], good), path
+        assert not skill_problems([path], good + "Skill: unchanged, internal rename only\n"), path
+        assert skill_problems([path], good + "Skill: unchanged,\n"), path
+        assert skill_problems([path, "skills/README.md"], good), path
+    for path in ("mcp_test.go", "tests/mcp_live.py", "docs/MCP.md", "scripts/mcp_docs.py", "go.mod", "Dockerfile"):
+        assert not skill_problems([path], good), path
+    assert not message_problems(good + "Skill: unchanged, internal rename only\n")[0]
     forms = templates()
     assert forms == {
         "bug.yml": ["Summary", "Impact", "Steps to reproduce", "Expected behaviour",
@@ -327,6 +401,7 @@ def self_test():
     assert idea and issue_problems({"body": idea}, forms)
     assert "still an idea" in issue_problems({"body": change, "labels": [{"name": "idea"}]}, forms)[0]
     assert issue_problems({"body": change, "labels": [{"name": "enhancement"}]}, forms) == []
+    sync_rules_self_test(good)
     assert gh_lookup_self_test() == "Owner/name"
     print("PASS: check_commits self-test")
     return 0

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Render public facts from an unconfigured, in-process MCP server."""
+"""Render public facts from an unconfigured, in-process MCP server, and compare
+the publishing skill with them."""
 
 import argparse
 import difflib
@@ -30,6 +31,30 @@ GUIDE = {
     "set_front_page": "Admin keys: choose where the domain's `/` sends visitors",
     "set_favicon": "Admin keys: set or remove the domain's `/favicon.ico`",
 }
+SKILL = "skills/publish-release/SKILL.md"
+LABEL = "optional text without a trap; the skill says that updates keep it"
+# Tools, and arguments as "tool.argument", that the skill leaves out on purpose, each
+# with the reason. A reason holds for that one tool only. Before adding one, ask what
+# an agent that follows only the skill would get wrong.
+SKILL_OMITS = {
+    "reset_password": "a variant of set_password; its description is enough",
+    "remove_password": "only on request; its description warns that the release becomes public",
+    "set_front_page": "domain administration, not publishing",
+    "set_favicon": "domain administration, not publishing",
+    "publish_archive.archive_base64": "the schema explains the encoding",
+    "begin_upload.size": "the schema explains how to get it",
+    "begin_upload.sha256": "the schema explains how to get it",
+    "begin_upload.label": LABEL,
+    "publish_archive.label": LABEL,
+    "publish_files.label": LABEL,
+    "upload_from_computer.label": LABEL,
+    "list_visits.limit": "only how many visits it returns",
+}
+# Every other name the skill puts in a code span: result fields and fixed values.
+SKILL_TERMS = {
+    "bytes", "default_after_expiry", "delete", "expires_at", "hint", "incomplete", "keep",
+    "node_modules", "notice", "protected", "updated_at", "viewer",
+}
 
 
 def export():
@@ -39,7 +64,39 @@ def export():
         contract = Path(folder) / "contract.json"
         if not contract.is_file():
             raise ValueError("TestMCPDocumentation did not export contract.json; check the Go test name")
-        return json.loads(contract.read_bytes())
+        data = json.loads(contract.read_bytes())
+    source = "".join(p.read_text(encoding="utf-8") for p in sorted(ROOT.glob("*.go")) if not p.name.endswith("_test.go"))
+    data["quoted"] = sorted(set(re.findall(r'"([a-z][a-z0-9_]*)[",]', source)))
+    return data
+
+
+def check_skill(root, data):
+    """Each tool and argument is in the skill or left out on purpose; the skill has no unknown name."""
+    skill = (root / SKILL).read_text(encoding="utf-8")
+    text = re.sub(r"^ *(```|~~~).*?^ *\1", "", skill, flags=re.M | re.S)
+    named = set()
+    for span in re.findall(r"`([^`]+)`", text):
+        # A name counts only alone (`spa`) or as a JSON key (`"spa": true`), not inside `index.html`.
+        named.update(re.findall(r'^[a-z][a-z0-9_]*$|(?<=")[a-z][a-z0-9_]*(?="\s*:)', span))
+    tools = {t["Name"]: set(t["InputSchema"].get("properties", {})) for t in data["tools"]}
+    arguments = {f"{tool}.{field}": field for tool, fields in tools.items() if tool in named for field in fields}
+    wanted = {tool: tool for tool in tools} | arguments
+    problems = [f"name `{name}` ({key}) or add {key} to SKILL_OMITS in scripts/mcp_docs.py with a reason"
+                for key, name in sorted(wanted.items()) if name not in named and key not in SKILL_OMITS]
+    inputs = tools.keys() | set().union(*tools.values())
+    problems += [f"`{name}` is no tool or argument; correct it, or add a result field or value to SKILL_TERMS"
+                 for name in sorted(named - inputs - SKILL_TERMS)]
+    problems += [f"remove {name} from SKILL_TERMS: "
+                 + ("the Go code no longer has it" if name in named else "the skill does not name it")
+                 for name in sorted(SKILL_TERMS) if name not in named or name not in data["quoted"]]
+    problems += [f"remove {key} from SKILL_OMITS in scripts/mcp_docs.py: "
+                 + ("the skill names it" if key in wanted else "it no longer exists or its tool is not in the skill")
+                 for key in sorted(SKILL_OMITS) if key not in wanted or wanted[key] in named]
+    problems += [f"give a reason for {key} in SKILL_OMITS" for key, reason in SKILL_OMITS.items() if not reason.strip()]
+    if f"(up to {size(data['download'])})" not in " ".join(skill.split()):
+        problems.append(f"say that download_release returns (up to {size(data['download'])})")
+    if problems:
+        raise ValueError(f"{SKILL} is out of step with the MCP tools: " + "; ".join(problems))
 
 
 def check_defaults(root, info):
@@ -154,11 +211,17 @@ def sync(root, data, write=False):
         file.write_bytes(updated.encode())
 
 
-if __name__ == "__main__":
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--write", action="store_true", help="refresh the marked tables instead of checking")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     try:
-        sync(ROOT, export(), args.write)
+        contract = export()
+        sync(ROOT, contract, args.write)
+        check_skill(ROOT, contract)
     except (ValueError, OSError, subprocess.CalledProcessError) as exc:
         raise SystemExit(str(exc))
+
+
+if __name__ == "__main__":
+    main()

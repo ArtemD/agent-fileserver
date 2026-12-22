@@ -31,7 +31,7 @@ def tracked():
     return [p for p in out.decode().split("\0") if p]
 
 
-# 1. Every MCP tool is documented and covered by tests.
+# 1. Every MCP tool is documented, covered by tests and in the publishing skill.
 mcp_source = read("mcp.go")
 # Check the same export used by make docs-check, without creating a checkout cache.
 sys.dont_write_bytecode = True
@@ -41,6 +41,7 @@ tools = []
 try:
     contract = mcp_docs.export()
     tools = [tool["Name"] for tool in contract["tools"]]
+    mcp_docs.check_skill(ROOT, contract)
     mcp_docs.sync(ROOT, contract)
 except (ValueError, OSError, subprocess.CalledProcessError) as exc:
     fail(str(exc))

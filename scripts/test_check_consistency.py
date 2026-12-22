@@ -61,6 +61,8 @@ FAULTS = {
     "updater user": ("compose.yaml", UPDATER_USER, '    user: "10001:10001"\n', "run as 10003:10003"),
     "writable database": ("compose.yaml", "geoip:/geoip:ro", "geoip:/geoip", "read-only at /geoip"),
     "updater port": ("compose.yaml", UPDATER, UPDATER + '    ports: ["9000:9000"]\n', "publish no ports"),
+    "tool missing from the skill": ("skills/publish-release/SKILL.md", "`list_visits`", "the visit list",
+                                    "name `list_visits`"),
     "yaml workflow": (".github/workflows/extra.yaml", None, "permissions: write-all\n", "review status"),
 }
 

@@ -33,7 +33,19 @@ For a tool change, update the short summaries in `GUIDE`, then regenerate.
 The tables check exact tool membership, top-level argument names, types and
 required status, and the listed defaults. Review nested fields, conditional
 rules, examples, descriptions and other prose separately. A tool name in a
-test source is a reference, not proof of behaviour. Run
+test source is a reference, not proof of behaviour.
+
+The same script compares `skills/publish-release/SKILL.md` with the exported
+tools. It refuses a tool, or an argument of a tool the skill covers, that is
+neither named in the skill nor listed for that tool, with a reason, in
+`SKILL_OMITS`; any other name in the skill that is not in `SKILL_TERMS`, the
+result fields and fixed values it uses; an outdated entry in either list; and a
+wrong `download_release` limit. A name counts only as a whole code span or a JSON
+key in one.
+
+It compares names, not meaning. It does not notice a removed argument whose name
+the Go code still uses, or a new argument that shares its name with something the
+skill already mentions. Reread the skill for every change to how the app works. Run
 `python3 -B scripts/test_mcp_docs.py` to test drift, repeatability, prose
 preservation and malformed markers on temporary copies.
 
@@ -99,7 +111,10 @@ to a missing file.
 issue (`Fixes #N`/`Refs #N`), has a well-formed message and GitHub noreply emails,
 and changes docs whenever it changes code (including `ui/` and `skills/`),
 deployment, scripts or CI (or says
-`Docs: unchanged, <reason>`). With `--verify-issues` it also asks GitHub that each
+`Docs: unchanged, <reason>`). A commit that changes how the app works (root `.go`
+files except tests, `ui/`, `deploy/caddy/` or `compose*.yaml`) also changes
+`skills/publish-release/SKILL.md`, or says `Skill: unchanged, <reason>`. Removing
+or moving away docs or the skill does not count as updating them. With `--verify-issues` it also asks GitHub that each
 issue exists, fills the required fields of the bug or change form and is not
 still labelled `idea`. It needs `gh` with REST access
 only: the repository comes from `GITHUB_REPOSITORY` or from
