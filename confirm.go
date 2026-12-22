@@ -20,6 +20,9 @@ package main
 // per-process random key, over the caller's account and key, the tool and the
 // complete tool arguments and the release state shown to the user. A restart
 // drops pending confirmations, which are then asked again.
+//
+// The domain settings (set_front_page, set_favicon) are stricter: a client
+// that cannot ask is refused, and the write requires the approval.
 
 import (
 	"context"
@@ -322,10 +325,93 @@ func (a *apiServer) mcpConfirm(ctx context.Context, t confirmTarget, digest func
 	// First call, or an answer without a valid state for this exact action
 	// (expired, tampered, from another call or a restart): ask (again).
 	message, checkbox := a.confirmPrompt(t, v)
-	return ctx, &mcp.CallToolResult{
+	return ctx, confirmForm(message, checkbox, a.confirmState(identity, t, now))
+}
+
+// confirmForm is the request for a person's answer.
+func confirmForm(message, checkbox, state string) *mcp.CallToolResult {
+	return &mcp.CallToolResult{
 		InputRequests: mcp.InputRequestMap{confirmInputID: &mcp.ElicitParams{Mode: "form", Message: message,
 			RequestedSchema: map[string]any{"type": "object", "required": []string{"confirm"},
 				"properties": map[string]any{"confirm": map[string]any{"type": "boolean", "title": checkbox, "default": false}}}}},
-		RequestState: a.confirmState(identity, t, now),
+		RequestState: state,
 	}
+}
+
+// mcpConfirmDomain asks about a change of a domain setting. It returns a nil
+// result only with an accepted, valid answer, whose approval is then in the
+// context; unlike mcpConfirm, it never lets a client through unasked.
+func (a *apiServer) mcpConfirmDomain(ctx context.Context, tool string, arguments [sha256.Size]byte, c domainChange) (context.Context, *mcp.CallToolResult) {
+	req, _ := ctx.Value(mcpCallKey{}).(*mcp.CallToolRequest)
+	if !clientCanConfirm(req) {
+		return ctx, mcpFailure("confirmation required")
+	}
+	identity, ok := ctx.Value(mcpIdentityKey{}).(agentIdentity)
+	if !ok {
+		return ctx, mcpFailure("missing authenticated request")
+	}
+	v, err := a.domainTarget(c.token)
+	if err != nil {
+		_, msg := domainProblem(err)
+		return ctx, mcpResult(apiErrorBody{Error: msg, Hint: errorHints[msg]}, true)
+	}
+	// The state covers the settings shown and, for a release, its snapshot.
+	bound := v.digest[:]
+	if v.snapshot != nil {
+		bound = append(bound, v.snapshot[:]...)
+	}
+	t := confirmTarget{Tool: tool, Token: c.token, Arguments: arguments, Release: sha256.Sum256(bound)}
+	now := time.Now()
+	answer, answered := req.Params.InputResponses[confirmInputID]
+	if answered && a.confirmStateValid(identity, t, req.Params.RequestState, now) {
+		r, _ := answer.(*mcp.ElicitResult)
+		if r == nil || r.Action != "accept" || r.Content["confirm"] != true {
+			return ctx, mcpFailure("cancelled: the user did not confirm")
+		}
+		return context.WithValue(ctx, domainApprovalKey{}, &domainApproval{settings: v.digest, release: v.snapshot}), nil
+	}
+	message, checkbox := a.domainPrompt(c, v)
+	return ctx, confirmForm(message, checkbox, a.confirmState(identity, t, now))
+}
+
+func (a *apiServer) domainPrompt(c domainChange, v domainTarget) (message, checkbox string) {
+	root := a.s.domainRoot()
+	if c.favicon {
+		current := "Now no icon is set."
+		if icon := v.settings.Favicon; icon != nil {
+			current = fmt.Sprintf("Now an icon of %d bytes is set.", len(icon))
+		}
+		if c.png == nil {
+			return fmt.Sprintf("Remove the icon at %sfavicon.ico? Releases that name no icon of their own, of every account, then show the browser's default. %s",
+				root, current), "Yes, change the icon"
+		}
+		return fmt.Sprintf("Serve this PNG (%d by %d pixels, %d bytes, SHA-256 %x) at %sfavicon.ico? It applies to every release on the domain that names no icon of its own, including releases of other accounts. %s",
+			c.width, c.height, len(c.png), sha256.Sum256(c.png), root, current), "Yes, change the icon"
+	}
+	current := "Now " + root + " answers Not Found."
+	switch {
+	case v.now.Status == "active" && v.now.Kind == "url":
+		current = "Now " + root + " redirects to " + v.now.URL + "."
+	case v.now.Status == "active":
+		current = "Now " + root + " redirects to the release at " + v.now.URL + "."
+	case v.now.Status == "unavailable":
+		current = "Now " + root + " answers Not Found, as the front page set before is unavailable."
+	}
+	checkbox = "Yes, change the front page"
+	switch {
+	case c.url != "":
+		return fmt.Sprintf("Redirect everyone who opens %s to %s? %s", root, c.url, current), checkbox
+	case c.token == "":
+		return fmt.Sprintf("Turn off the front page, so that %s answers Not Found? %s", root, current), checkbox
+	}
+	name := "this release"
+	if label := confirmLabel(v.release.Label); label != "" {
+		name = fmt.Sprintf("the release %q", label)
+	}
+	message = fmt.Sprintf("Redirect everyone who opens %s to %s at %s? Anyone who opens the domain learns this release link. "+
+		"Other keys of account owner can still change, protect, expire or delete that release. %s", root, name, v.release.URL, current)
+	if note := frontNotice(v.release, v.protected); note != "" {
+		message += " " + note
+	}
+	return message, checkbox
 }

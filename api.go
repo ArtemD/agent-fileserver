@@ -22,6 +22,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 	"unicode"
@@ -97,6 +98,9 @@ type apiServer struct {
 	persistReplay func(string, apiReplay) (bool, error)
 	// keyActive is tokens.Active; tests replace it to revoke between checks.
 	keyActive func(id string, now time.Time) bool
+	// domainWrites counts attempted writes of the domain settings, so that an
+	// approval is spent by any change, even one that is later undone.
+	domainWrites atomic.Uint64
 	// reported holds the damaged records a listing has already logged.
 	reported sync.Map
 }
@@ -395,6 +399,8 @@ type apiResponse struct {
 	status    int
 	release   string
 	ambiguous bool
+	// revalidate lets caches keep the favicon and ask again (200 and 304 only).
+	revalidate bool
 }
 
 func (w *apiResponse) WriteHeader(s int) {
@@ -405,6 +411,9 @@ func (w *apiResponse) WriteHeader(s int) {
 		cc := "no-store"
 		if strings.Contains(w.Header().Get("Cache-Control"), "no-transform") {
 			cc = "no-store, no-transform"
+		}
+		if w.revalidate && (s == 200 || s == 304) {
+			cc = "public, no-cache"
 		}
 		w.Header().Set("Cache-Control", cc)
 		w.ResponseWriter.WriteHeader(s)
@@ -493,6 +502,18 @@ func (a *apiServer) ServeHTTP(out http.ResponseWriter, r *http.Request) {
 		a.authorize(w, r, id)
 		return
 	}
+	// The public domain settings, rewritten here by Caddy with the visitor's
+	// query kept, which is ignored.
+	if r.URL.Path == "/_internal/front-page" && canonicalPath(r) {
+		operation = "front_page"
+		a.serveFrontPage(w, r, id)
+		return
+	}
+	if r.URL.Path == "/_internal/favicon" && canonicalPath(r) {
+		operation = "favicon"
+		a.serveFavicon(w, r, id)
+		return
+	}
 	// One-time upload tickets: their own credential, never a management key.
 	if r.URL.Path == "/_upload" && r.Context().Value(internalCallKey{}) == nil {
 		operation = "upload"
@@ -550,10 +571,21 @@ func (a *apiServer) ServeHTTP(out http.ResponseWriter, r *http.Request) {
 			disk = &r
 		}
 		apiJSON(w, 200, map[string]any{"version": buildVersion, "namespace": a.cfg.Namespace, "agent": identity.Label, "account": identity.Account,
+			"level": identity.Level, "domain": a.domainInfo(identity.Account),
 			"default_expiry_days": a.cfg.DefaultExpiryDays, "disk": disk,
 			"visits": map[string]any{"recording": !a.cfg.DisableVisits, "max_visits": visitMaxStored, "max_days": visitMaxDays, "country": a.country.status()},
 			"limits": map[string]any{"max_upload_bytes": mcpLimits.MaxUploadBytes, "max_extract_bytes": mcpLimits.MaxExtractBytes, "max_entries": mcpLimits.MaxEntries, "min_free_bytes": a.cfg.MinFreeBytes, "min_free_inodes": minFreeInodes, "publish_limit": a.cfg.PublishLimit, "publish_window_seconds": 3600, "request_timeout_seconds": 170},
 			"upload": map[string]any{"max_bytes": a.cfg.MaxUploadBytes, "max_extract_bytes": a.cfg.MaxExtractBytes, "max_entries": a.cfg.MaxEntries, "ticket_seconds": int(uploadTicketTTL / time.Second), "max_pending_tickets": uploadMaxPending}})
+		return
+	}
+	if r.URL.Path == "/_api/v1/domain/front-page" {
+		operation = "set_front_page"
+		a.setDomain(w, r, id, identity, false)
+		return
+	}
+	if r.URL.Path == "/_api/v1/domain/favicon" {
+		operation = "set_favicon"
+		a.setDomain(w, r, id, identity, true)
 		return
 	}
 	if r.URL.Path == "/_api/v1/uploads" {

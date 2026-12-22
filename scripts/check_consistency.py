@@ -158,9 +158,20 @@ if management != ["/mcp"]:
 upload = re.findall(r"@upload path (.*)", caddy)
 if upload != ["/_upload"]:
     fail(f"Caddy must route only the ticket-only /_upload besides /mcp, found: {upload}")
-if len(re.findall(r"^\s*reverse_proxy\s", caddy, re.M)) != 2 \
-        or len(re.findall(r"^\s*reverse_proxy unix//run/agent-fileserver-api/http\.sock\b", caddy, re.M)) != 2:
-    fail("Caddy must reverse_proxy exactly twice (/mcp and /_upload), both to the API socket")
+if len(re.findall(r"^\s*reverse_proxy\s", caddy, re.M)) != 4 \
+        or len(re.findall(r"^\s*reverse_proxy unix//run/agent-fileserver-api/http\.sock\b", caddy, re.M)) != 4:
+    fail("Caddy must reverse_proxy exactly four times (/mcp, /_upload, / and /favicon.ico), all to the API socket")
+# The two public routes to the service match the raw request target and lead to
+# one fixed internal path each.
+for name, uri, target in (("frontpage", "/", "front-page"), ("favicon", "/favicon.ico", "favicon")):
+    matcher = f'`{{http.request.orig_uri}} == "{uri}" || {{http.request.orig_uri}}.startsWith("{uri}?")`'
+    if re.findall(rf"@{name} (.*)", caddy) != ["expression " + matcher, "{"]:
+        fail(f"Caddy @{name} must match only the raw target {uri}, with or without a query")
+    block = re.search(rf"handle @{name} \{{(.*?)\n\t\}}", caddy, re.S)
+    if not block or re.findall(r"^\s*rewrite\s+(.*)", block[1], re.M) != [f"* /_internal/{target}"]:
+        fail(f"Caddy must rewrite {uri} to the internal path /_internal/{target} and nothing else")
+if len(re.findall(r"^\s*(?:rewrite|uri)\s", caddy, re.M)) != 4:  # these two, forward_auth's and the SPA fallback
+    fail("Caddy must rewrite only for the front page, the favicon, release authorization and the SPA fallback")
 if "forward_auth unix//run/agent-fileserver-api/http.sock" not in caddy:
     fail("Caddy release authorization must use forward_auth to the API socket")
 for invariant in ("request_header -X-Fserver-Content-Root",
@@ -186,7 +197,7 @@ for mode in ("proxy", "direct"):
 caddyfiles = {
     "deploy/caddy/Caddyfile.direct": "4abebf6791d0b6ead2231f145ea0a0758d232d4e284f653771b2a0a48f5efa62",
     "deploy/caddy/Caddyfile.proxy": "d657e4395c957de20996247f4cb3adfaccf048259eee79802584eeb2a3fb8bef",
-    "deploy/caddy/routes.caddy": "f908e923c93b3f4fa4b2d57949fb6ca17af62cdfe30eac13108282e6930ca53a",
+    "deploy/caddy/routes.caddy": "c1d8c9545f016682285d9ad61a21e8fd81710b36ef5ee54198598b633a66e548",
 }
 if {p for p in tracked() if p.startswith("deploy/caddy/")} != set(caddyfiles):
     fail("deploy/caddy must hold exactly: " + ", ".join(caddyfiles))
@@ -229,6 +240,11 @@ if "docker compose " + force not in upgrades or direct not in upgrades:
 # 4. CI runs every automated check, with actions pinned to full commit SHAs.
 workflow = read(".github/workflows/test.yml")
 makefile = read("Makefile")
+# The rollback test needs no stack: the Go job runs it against released binaries.
+rollback = "tests/registry_rollback.py"
+for tag in ("v0.12.0", "v0.13.0"):
+    if f"refs/tags/{tag}:refs/tags/{tag}" not in workflow:
+        fail(f"CI must fetch {tag} for the rollback test: the checkout is shallow")
 for target, commands in {
     "lint": ("go vet .", "gofmt -l", "go mod verify", "python3 scripts/check_consistency.py",
              "scripts/test_check_consistency.py", "scripts/test_mcp_docs.py", "scripts/test_pr_flow.py", "scripts/test_prepare_release.py",
@@ -236,7 +252,9 @@ for target, commands in {
     "test": ("go test -race .", "FSERVER_TEST_CADDY_BIN"),
     "ui-test": ("tests/ui_*.test.mjs", 'node "$$test"'),
     "integration": ("FSERVER_DISPOSABLE_HOST", "FSERVER_TEST_LARGE=1",
-                    *(p for p in tracked() if p.startswith("tests/") and p.endswith(".py") and p not in helpers)),
+                    *(p for p in tracked() if p.startswith("tests/") and p.endswith(".py")
+                      and p not in helpers | {rollback})),
+    "rollback-test": ("tests/registry_rollback.py",),
 }.items():
     recipe = re.search(rf"^{target}:\n((?:\t.+\n)+)", makefile, re.M)
     if f"        run: make {target}\n" not in workflow or not recipe:

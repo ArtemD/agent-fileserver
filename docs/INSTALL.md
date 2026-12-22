@@ -135,17 +135,35 @@ valid. A release that is already live stays; delete it with another key of the
 same account. The running API mounts
 the key registry read-only, so a compromised service cannot mint keys.
 
+### Admin keys
+
+A key is a user key unless created with `--level admin`. An admin key can also
+change the [front page and favicon](#front-page-and-favicon) of the whole
+domain. It must be in account `owner`; no existing key can be promoted, so
+create a new one, into its own private file:
+
+```sh
+umask 077; mkdir -p ~/.config/agent-fileserver
+docker compose run --rm -T admin token create --label claude-admin --account owner --level admin --days 0 > ~/.config/agent-fileserver/admin.key
+```
+
+`token list` shows each key's `level`; revoke an admin key like any other. Keep
+admin keys few, and give everyday agents user keys. Their hashes are listed in
+`data/credentials/admin-keys.json`
+([if it is damaged](#damaged-records)).
+
 ## Layout
 
 | Item | Purpose |
 |---|---|
 | `api` container (`agent-fileserver:local`, UID 10001) | MCP service; **no network**, private Unix socket only. The MCP Apps panels (`ui/`) are embedded in its binary, so there is nothing extra to deploy or mount |
-| `caddy` container (`caddy:2.11.9-alpine`, UID 10002) | Public edge; serves `data/public` read-only, routes only `/mcp` and the ticket-only `PUT /_upload` |
+| `caddy` container (`caddy:2.11.9-alpine`, UID 10002) | Public edge; serves `data/public` read-only, sends the service only `/mcp`, the ticket-only `PUT /_upload` and `GET`/`HEAD` of `/` and `/favicon.ico` |
 | `admin` (profile, on demand) | Key administration; no network |
 | `geoip` (profile `geoip`, optional; `agent-fileserver:local`, UID 10003) | Downloads the [country database](#country); its own network, no ports, mounts only the `geoip` volume |
 | `init` (one-shot) | Creates host directories with the right owners, then exits |
 | `data/public/` | Immutable public release bytes |
 | `data/{policies,manifests,credentials,staging,incoming,trash,api-state}/` | Private state (`0700`, UID 10001) |
+| `data/domain/` | [Front page and favicon](#front-page-and-favicon), created at the first change (`0700`, UID 10001) |
 | `data/visits/` | Private [visit records](#visit-records), one file per release (`0700`, UID 10001) |
 | `logs/access.json` | Private rotated JSON access log (`0600`, UID 10002; read with `sudo`) |
 | Volumes `socket`, `caddy-state`, `geoip` | API socket; Caddy certificates/state; country database (read-only in `api`, empty unless enabled) |
@@ -210,6 +228,24 @@ and will be retried), the `release` token and a `request_id`. A 500 line with
 `"error":"unreadable manifest"` names a release the sweeper skips; see
 [Damaged records](#damaged-records). Changing the setting affects only releases published afterwards; run
 `docker compose up -d --wait` to apply it.
+
+## Front page and favicon
+
+`https://FSERVER_DOMAIN/` and `/favicon.ico` answer 404 until an
+[admin key](#admin-keys) sets them, from an MCP client that can show the
+confirmation (tools [`set_front_page` and `set_favicon`](MCP.md#domain-settings)).
+There is no `.env` setting or command for them. Check from outside:
+
+```sh
+curl -sI https://files.example.com/             # 302 with Location, or 404
+curl -sI https://files.example.com/favicon.ico  # 200 image/png, or 404
+```
+
+Both are kept in `data/domain/settings.json`. Your HTTPS frontend must forward
+`/` and `/favicon.ico` to Caddy. After a domain change, a front page release
+follows the new domain; an external address that now names this server's host
+is no longer followed (`server_info` says `unavailable`). The private access log
+records the redirect target in `resp_headers.Location`.
 
 ## Visit records
 
@@ -447,6 +483,31 @@ new domain from the first response; no migration runs and no manifest is
 rewritten. Links already handed out on the old domain keep working only while
 that hostname still reaches this server, so keep it pointed here (or redirect
 it) until those links have aged out.
+
+**Upgrading to the release with a front page and admin keys (0.14.0):** nothing
+changes until you act. Existing keys become user keys, and `/` and
+`/favicon.ico` stay 404. The key registry keeps its format. New clients see two
+more tools, `set_front_page` and `set_favicon`.
+
+1. Back up and upgrade as usual. The routes are new, so Caddy must be recreated
+   (`--force-recreate`, as in step 4).
+2. Check: `server_info` shows the new `version`, `"level": "user"` and both
+   settings off under `domain`, `token list` shows your keys with level `user`,
+   and `curl -sI https://files.example.com/` answers 404.
+3. Optional: create an [admin key](#admin-keys), connect it in a client that can
+   show confirmations (refresh a cached tool list), set the
+   [front page or favicon](#front-page-and-favicon) and check with the two
+   `curl` commands there.
+4. To roll back: check out the previous tag and run the `up` command with
+   `--force-recreate`. No key changes are needed and nothing is deleted.
+
+| When | Keys | Front page and favicon |
+|---|---|---|
+| Upgrade | All existing keys are user keys | Off |
+| Rollback | Every key works, admin keys as ordinary keys of account `owner`; `token list` shows no level | Both off (404). `data/domain/` and `admin-keys.json` are ignored and kept |
+| Upgrade again | Admin keys are admin again; keys created while rolled back are user keys | Both return. The front page release is checked anew: if it was deleted or has expired, `/` stays 404 |
+| Key revoked while rolled back | Stays revoked, admin or not | No change |
+| Restore of a backup | Keys and admin levels of the backup: revoke again what was revoked since ([Backups and restore](#backups-and-restore)) | Those of the backup; off for a backup from before 0.14.0 |
 
 **Upgrading to the release with local country lookup (0.13.0):** nothing changes
 unless you enable it. Countries still come from Cloudflare's header. A new, empty
@@ -717,7 +778,8 @@ docker compose start api
 
 Keep backups private (they contain key hashes, policies and visit records); never
 commit them. A restore brings back the visit records of that time; entries older
-than 90 days are removed again.
+than 90 days are removed again. It also brings back the front page, favicon and
+list of admin keys of that time.
 
 The `geoip` volume need not be backed up: the updater downloads the database
 again.
@@ -749,7 +811,8 @@ To restore, keep publishing clients and `/mcp` closed until the checks pass:
 5. Start with the upgrade command ([Upgrades](#upgrades)), then check that `api` and
    `caddy` are healthy, `server_info` answers, `token list` shows the expected
    keys, your releases are listed and a protected release still asks for its
-   password. Then reopen, and delete `$DATA.old` once you no longer need it.
+   password, and that `domain` in `server_info` is what you want (a backup from
+   before 0.14.0 has both settings off). Then reopen, and delete `$DATA.old` once you no longer need it.
 
 Missing or malformed policies deny access by design: **never** restore releases
 without their policies, and never serve the public directory with a different
@@ -785,6 +848,30 @@ ownership or mode, or written by a newer version), it is left alone, nothing is 
 for that release and `list_visits` answers `could not read visit records`. Check
 `docker compose logs api` and that the files belong to UID 10001 with mode `0600`. Visitors are
 not affected.
+
+**Domain settings.** `server_info` shows `"status": "damaged"`, both addresses
+answer 404, changes are refused and `docker compose logs api` shows
+`unreadable domain settings` once a visitor asks for one. The file must belong
+to UID 10001 with mode `0600`; if it does, restore `data/domain/settings.json`
+from a backup, or move it aside and set both again:
+
+```sh
+DATA=./data   # your FSERVER_DATA_DIR
+sudo mv "$DATA/domain/settings.json" ../damaged-domain-settings.json
+```
+
+**Admin key file.** `token list` and `token create --level admin` fail with
+`invalid admin key file`, and no key is admin; all keys still work as user keys.
+Check that `data/credentials/admin-keys.json` belongs to UID 10001 with mode
+`0600`, or restore it from a backup. Otherwise move it aside: every admin key
+then stays a user key, so revoke those and create new ones.
+
+```sh
+DATA=./data   # your FSERVER_DATA_DIR
+sudo mv "$DATA/credentials/admin-keys.json" ../damaged-admin-keys.json
+```
+
+Neither repair needs a restart.
 
 **Manifest.** First make a [backup](#backups-and-restore) under a new file name.
 Then take the one file from an older backup:

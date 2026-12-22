@@ -10,6 +10,20 @@ Each release on GitHub also lists every commit and the issues it closed.
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-22
+
+### Added
+
+- `Operators:` admin keys (`token create --level admin`, account `owner` only)
+  can set where the domain's `/` redirects and the icon at `/favicon.ico`, with
+  the new `set_front_page` and `set_favicon` tools. Every change needs a person's
+  confirmation. Existing keys become user keys and both settings start off.
+  Recreate the containers when upgrading; see
+  [Upgrades](docs/INSTALL.md#upgrades)
+  ([#109](https://github.com/ArtemD/agent-fileserver/issues/109)).
+- `server_info` and `token list` show each key's level, and `server_info` shows
+  the domain settings ([#109](https://github.com/ArtemD/agent-fileserver/issues/109)).
+
 ## [0.13.0] - 2026-12-22
 
 ### Added
@@ -470,7 +484,8 @@ Each release on GitHub also lists every commit and the issues it closed.
   passwords, per-agent keys administered from the host, and hardened
   containers.
 
-[Unreleased]: https://github.com/ArtemD/agent-fileserver/compare/v0.13.0...HEAD
+[Unreleased]: https://github.com/ArtemD/agent-fileserver/compare/v0.14.0...HEAD
+[0.14.0]: https://github.com/ArtemD/agent-fileserver/compare/v0.13.0...v0.14.0
 [0.13.0]: https://github.com/ArtemD/agent-fileserver/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/ArtemD/agent-fileserver/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/ArtemD/agent-fileserver/compare/v0.10.2...v0.11.0

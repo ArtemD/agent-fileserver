@@ -74,6 +74,42 @@ route {
 	header @write Allow "GET, HEAD"
 	respond @write "Method Not Allowed" 405
 
+	# The two domain settings, answered by the service: the front page and the
+	# favicon. Only these exact raw targets, with or without a query, so no
+	# normalised alias of either path reaches it. @private and @write above
+	# still apply.
+	@frontpage expression `{http.request.orig_uri} == "/" || {http.request.orig_uri}.startsWith("/?")`
+	handle @frontpage {
+		request_header -X-Fserver-*
+		rewrite * /_internal/front-page
+		reverse_proxy unix//run/agent-fileserver-api/http.sock {
+			# Public visitors: no credential reaches the service.
+			header_up -Authorization
+			header_up -Cookie
+			header_up -X-Auth-Token
+			header_up X-Fserver-Client-IP {client_ip}
+			transport http {
+				response_header_timeout 10s
+			}
+		}
+	}
+
+	@favicon expression `{http.request.orig_uri} == "/favicon.ico" || {http.request.orig_uri}.startsWith("/favicon.ico?")`
+	handle @favicon {
+		request_header -X-Fserver-*
+		rewrite * /_internal/favicon
+		reverse_proxy unix//run/agent-fileserver-api/http.sock {
+			# Public visitors: no credential reaches the service.
+			header_up -Authorization
+			header_up -Cookie
+			header_up -X-Auth-Token
+			header_up X-Fserver-Client-IP {client_ip}
+			transport http {
+				response_header_timeout 10s
+			}
+		}
+	}
+
 	@robots path /robots.txt
 	header @robots Content-Type "text/plain; charset=utf-8"
 	respond @robots 200 {

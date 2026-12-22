@@ -84,8 +84,12 @@ class Acceptance(unittest.TestCase):
 
     def test_root_404_no_listing(self):
         status, headers, body, _ = self.request("/")
-        self.assertEqual(status, 404)
-        self.assertEqual(body, b"Not Found")
+        # An installed server may have a front page; a disposable stack has none.
+        if status == 302 and os.environ.get("FSERVER_DISPOSABLE_HOST") != "1":
+            self.assertEqual(body, b"")
+        else:
+            self.assertEqual(status, 404)
+            self.assertEqual(body, b"Not Found")
         self.assertEqual(headers["cache-control"], "no-store")
         self.assertNotIn(self.release["token"].encode(), body)
 

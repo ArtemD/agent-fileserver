@@ -2,7 +2,8 @@
 
 One installation is one owner's namespace, split into accounts. Every agent
 key belongs to one account and manages only that account's releases (see
-[Accounts](#accounts)). Releases on one instance still share one hostname and
+[Accounts](#accounts)); admin keys also change the two
+[domain settings](#domain-settings-and-key-levels). Releases on one instance still share one hostname and
 browser origin, so people who must not trust each other's published JavaScript
 should have separate instances.
 
@@ -10,7 +11,7 @@ should have separate instances.
 MCP client (Claude, Claude Code, …)
   Authorization: Bearer key  or  X-Auth-Token: key
                        |
-               Caddy HTTPS ingress  (routes only /mcp and PUT /_upload)
+     Caddy HTTPS ingress  (to the service: /mcp, PUT /_upload, GET / and /favicon.ico)
                        |
                private Unix socket
                        |
@@ -27,8 +28,9 @@ Visitors -> Caddy -> internal policy check -> Caddy static file bytes
 
 MCP is the only management interface and not a second filesystem writer: its
 tools call the shared release core in-process. That core answers no public HTTP
-route; Caddy routes only `/mcp` and the ticket-only `PUT /_upload` (below), and
-the service refuses anything else that did not come from the MCP adapter. It uses the
+route; Caddy sends the service only `/mcp`, the ticket-only `PUT /_upload`
+(below) and the read-only [front page and favicon](#domain-settings-and-key-levels),
+and the service refuses anything else that did not come from the MCP adapter. It uses the
 official MCP Go SDK and Streamable HTTP. It serves the sessionless MCP 2026-07-28
 revision as well as `initialize`-based ones, and never creates a protocol
 session, so no state links one call to the next. Stateless request authentication keeps
@@ -57,7 +59,7 @@ their existing account, access and confirmation checks.
   filesystem Unix socket. No public API TCP port, IP network access, capabilities, owner-home
   access, uploaded code execution, arbitrary URL fetching, or remote shell.
 - Public bytes are under `data/public` (mounted read-only into Caddy). Manifests, access policies,
-  credentials, incoming data, replay state, staging, visit records and soft trash are outside
+  credentials, incoming data, replay state, staging, visit records, domain settings and soft trash are outside
   that directory. The credential directory is read-only inside the service's
   mount namespace; owner-local token administration remains possible.
 - Only two parts connect out: Caddy, for certificates in direct mode, and the
@@ -285,14 +287,74 @@ This adds no route and no management surface: a panel is data returned over
 - Delete in the dashboard needs two clicks, and the host (Claude) asks before it
   shows an app the first time and before it opens a link.
 
+## Domain settings and key levels
+
+**Levels.** A key is `user` or `admin`. Admin adds exactly two things,
+`set_front_page` and `set_favicon`, and no access to other accounts. Only the
+owner-side `token create --level admin` makes one, only in account `owner`; no
+MCP tool creates or promotes a key, so keys that existed before stay user keys.
+Admin key hashes are listed in a private file of their own,
+`credentials/admin-keys.json`, because older versions parse the key registry
+strictly: a new field there would make them refuse every key after a rollback.
+The file is written before the registry, and a hash without a key grants
+nothing. A hash whose record is outside `owner` is ignored. If the file cannot
+be read or validated, no key is admin while all keys keep working as user keys,
+and `token list` and admin creation report the error.
+
+**Tools.** The MCP adapter refuses a user key before anything is looked up or
+asked, and the release core checks the level and the approval again on the
+write. A change always needs a person's [confirmation](#human-confirmation), and
+everything the person saw is compared again under the publisher lock.
+
+**Routes.** Caddy matches the raw request target: exactly `/` or
+`/favicon.ico`, each with or without a query, case-sensitive and unnormalised.
+Other spellings stay with Caddy and answer 404 as before, other methods 405, and
+`/_internal/*` is not public. It rewrites each to one fixed internal path over
+the same Unix socket and drops `Authorization`, `Cookie`, `X-Auth-Token` and the
+caller's `X-Fserver-*` headers. If the service is down the answer is 503. No
+network, volume or capability is added.
+
+**Storage.** Both settings, the icon included, are one private file,
+`data/domain/settings.json` (`0600`, directory `0700`), replaced atomically.
+A damaged one turns both settings off (404), refuses writes and logs one line.
+
+**Fail closed.** The front page release must belong to `owner`, be unexpired,
+have a readable policy and serve a page at its link. That is checked at the
+prompt, at the write and on every request; otherwise `/` is 404. A stored
+external address is checked again too, so it cannot point at this server after a
+domain change. The redirect carries no visitor query.
+
+**What a setting exposes, and to whom.**
+
+- A front page release's link is given to anyone who opens the domain. A
+  visitor password still applies.
+- The admin only chooses *which* release is the front page. Any key of account
+  `owner`, user keys included, can still update, protect, expire or delete it,
+  and so change what `/` leads to.
+- The icon is public and reaches every release on the domain that names no icon
+  of its own, those of other accounts too.
+- Confirmation protects people using an honest client. Someone who holds a
+  stolen admin key can answer the form themselves, so keep admin keys few and
+  separate from everyday keys.
+
+The front page is not a visit; the release it redirects to counts its own
+[visits](#visit-records). The service's log records the operation and status,
+never the address. **Caddy's private access log does record the redirect
+target**, in `resp_headers.Location`, a release link included, as it already
+records release links in request paths.
+
 ## Human confirmation
 
 `delete_release`, `remove_password` and updates in place cannot be undone or
-make a release public, and a model can be talked into calling them by content
-it reads. For a client that declares form elicitation on an MCP 2026-07-28
+make a release public, and the domain settings change what every visitor gets.
+A model can be talked into calling these tools by content it reads. For a client that declares form elicitation on an MCP 2026-07-28
 request, the server asks the user through the client (`input_required` with an
 `elicitation/create` form) and runs the action only on an explicit acceptance.
 A tool argument could not do this, because the model writes the arguments.
+
+The domain settings are stricter: a client that cannot show the form is refused
+(the three release actions then run as before), and the core refuses a write
+without the approval.
 
 The server keeps no pending state. `requestState` is an expiry and an
 HMAC-SHA256, under a random key made at start, over the caller's account and
@@ -411,7 +473,8 @@ not cancelled.
 Named API keys have 256 random bits, independent revocation and optional expiry;
 the server registry stores only SHA-256 hashes. Each key manages its account's
 releases, not just releases created by that key. There is no remote
-token-administration tool.
+token-administration tool. [Admin keys](#domain-settings-and-key-levels) are
+marked in a second file of hashes.
 
 ## Accounts
 
@@ -456,7 +519,8 @@ no-store`; public content may be cached but must be revalidated
 can be updated in place, and a fixed `max-age` would show stale content after an
 update. Every response from the Go service (MCP
 results, which can carry visitor passwords, and authorization errors) is
-`no-store` whatever its handler set; Caddy adds `no-store` only where nothing
+`no-store` whatever its handler set, except the public favicon (200 and 304:
+`public, no-cache`); Caddy adds `no-store` only where nothing
 more specific was set, so each response has exactly one `Cache-Control`. Changing protection or deleting cannot
 recall downloads, public caches, in-flight copies, backups or retained log metadata.
 All content on one hostname shares an origin: trust uploaded browser JavaScript
