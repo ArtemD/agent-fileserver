@@ -253,7 +253,9 @@ func newToken() (string, error) {
 	return base64.RawURLEncoding.EncodeToString(b), nil
 }
 func validToken(t string) bool {
-	if len(t) != 22 {
+	// The second test is implied by the loop; it is spelled out because code
+	// scanning recognises it, and tokens name files.
+	if len(t) != 22 || strings.Contains(t, "..") {
 		return false
 	}
 	for _, c := range t {

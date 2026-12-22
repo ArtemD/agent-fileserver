@@ -158,6 +158,9 @@ async function startSite() {
         if (!same) return fail(409, "comment id already used", "Use a new id.");
         return send(200, old);
       }
+      if (input.screenshot && state.comments.some((c) => c.screenshot === input.screenshot)) {
+        return fail(409, "comment id already used", "Use a new id.");
+      }
       const stored = add(state, input, "visitor");
       if (drop === "after") return cut(res, 201);
       return send(201, stored);
@@ -211,7 +214,7 @@ function add(state, input, author) {
 // invalid mirrors the strict decoder: unknown fields and bad values refused.
 function invalid(c, state) {
   const only = (o, keys) => o && typeof o === "object" && !Array.isArray(o) && Object.keys(o).every((k) => keys.includes(k));
-  const str = (v, min, max) => typeof v === "string" && v.length >= min && v.length <= max;
+  const str = (v, min, max) => typeof v === "string" && v.length >= min && v.length <= max && !/(?![\n\t])\p{Cc}/u.test(v);
   if (!only(c, ["id", "parent", "name", "text", "page", "anchor", "viewport", "screenshot"])) return "fields";
   if (!ID.test(c.id)) return "id";
   if (!str(c.name, 1, 80)) return "name";
@@ -225,7 +228,7 @@ function invalid(c, state) {
     const a = c.anchor;
     if (!only(a, ["selector", "quote", "x", "y"])) return "anchor";
     if (typeof a.selector !== "string" || Buffer.byteLength(a.selector) > 512) return "selector";
-    if (typeof a.quote !== "string" || [...a.quote].length > 200) return "quote";
+    if (typeof a.quote !== "string" || [...a.quote].length > 200 || /\p{Cc}/u.test(a.quote)) return "quote";
     if (![a.x, a.y].every((v) => typeof v === "number" && v >= 0 && v <= 1)) return "position";
   }
   if ("viewport" in c && !(only(c.viewport, ["w", "h"]) && Number.isInteger(c.viewport.w) && Number.isInteger(c.viewport.h))) return "viewport";
@@ -542,6 +545,37 @@ const cases = {
     await button(page, "Retry").click();
     await seen(sheet(page).getByRole("heading", { name: /^Comment \d/ }));
     assert.equal(site.state.comments.filter((c) => c.text.endsWith("wording")).length, 2);
+    // The stored one has the screenshot, so the new one uploads its own.
+    await button(page, "Close comments").click();
+    site.state.drop = "after";
+    await commentOn(page, "#intro");
+    await fill(page, "Ada", "First picture");
+    await attach(page, "a.png", "image/png", png(40, 30));
+    await seen(previewCanvas(page));
+    await button(page, "Post").click();
+    await button(page, "Retry").waitFor();
+    await textField(page).fill("Second picture");
+    await button(page, "Retry").click();
+    await seen(sheet(page).getByText("An earlier version of this comment was already saved."));
+    await button(page, "Retry").click();
+    await seen(sheet(page).getByRole("heading", { name: /^Comment \d/ }));
+    const pictures = site.state.comments.filter((c) => c.text.endsWith("picture")).map((c) => c.screenshot);
+    assert.equal(pictures.length, 2);
+    assert.ok(pictures[0] && pictures[1] && pictures[0] !== pictures[1]);
+  }),
+
+  "control characters in the page and in pasted text do not stop a post": () => withSite(async ({ site, open }) => {
+    const page = await open();
+    await ready(page, site);
+    await page.evaluate(() => { document.querySelector("#intro").textContent = "A\u0002 calm\u000b page"; });
+    await commentOn(page, "#intro");
+    await fill(page, "A\u0007da", "One\u000b line\nand\u0000 two");
+    await button(page, "Post").click();
+    await seen(sheet(page).getByRole("heading", { name: "Comment 1" }));
+    const [sent] = site.posts();
+    assert.deepEqual([sent.name, sent.text, sent.anchor.quote], ["Ada", "One line\nand two", "A calm page"]);
+    await button(page, "Close comments").click();
+    await seen(pin(page, 1));
   }),
 
   "a retry sends the same body though the window changed, and a repeated reply is a new one": () => withSite(async ({ site, open, expectStatus }) => {

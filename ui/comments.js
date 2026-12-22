@@ -168,15 +168,18 @@
 
   // ---- anchors ----
 
+  // The server refuses control characters, which pages and pasted text can have.
+  function clean(s) { return s.replace(/(?![\n\t])\p{Cc}/gu, "").trim(); }
+
   // quoteOf is the first 200 characters of an element's text, spaces collapsed.
   function quoteOf(node) {
     var walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
     var out = "";
     for (var t = walker.nextNode(); t && out.length < 500; t = walker.nextNode()) {
       var parent = t.parentNode.nodeName;
-      if (parent !== "SCRIPT" && parent !== "STYLE" && parent !== "NOSCRIPT") { out = (out + t.data.slice(0, 1000)).replace(/\s+/g, " ").replace(/^ /, ""); }
+      if (parent !== "SCRIPT" && parent !== "STYLE" && parent !== "NOSCRIPT") { out = (out + t.data.slice(0, 1000)).replace(/[\s\p{Cc}]+/gu, " ").replace(/^ /, ""); }
     }
-    out = out || (node.getAttribute("alt") || node.getAttribute("aria-label") || "").replace(/\s+/g, " ").replace(/^ /, "");
+    out = out || (node.getAttribute("alt") || node.getAttribute("aria-label") || "").replace(/[\s\p{Cc}]+/gu, " ").replace(/^ /, "");
     return Array.from(out).slice(0, 200).join("").trim();
   }
   function uniqueId(node) {
@@ -764,6 +767,7 @@
       else if (r.status === 429) { say("Too many requests. Your text is kept: try again shortly."); }
       else if (r.status === 409) {
         sent = null;
+        uploaded = ""; // that comment has the screenshot; this one needs its own
         draft.id = newId();
         say("An earlier version of this comment was already saved. Press Retry to post this one as well.");
         poll();
@@ -777,7 +781,7 @@
     // change it), so a comment the server already has is found, not refused.
     async function send() {
       var picture = image; // taken before the first await
-      var body = { id: draft.id, name: name.value.trim(), text: text.value.trim(), page: draft.page };
+      var body = { id: draft.id, name: clean(name.value), text: clean(text.value), page: draft.page };
       if (parent) {
         body.parent = parent;
         body.page = byId[parent] ? byId[parent].page : currentPage();
@@ -799,9 +803,9 @@
     }
     async function submit() {
       if (busy || preparing || stopped) { return; }
-      if (!name.value.trim()) { say("Enter your name."); name.focus(); return; }
-      if (!text.value.trim()) { say("Write a comment."); text.focus(); return; }
-      stored(name.value.trim());
+      if (!clean(name.value)) { say("Enter your name."); name.focus(); return; }
+      if (!clean(text.value)) { say("Write a comment."); text.focus(); return; }
+      stored(clean(name.value));
       say("");
       busy = true;
       name.readOnly = text.readOnly = true;
