@@ -72,13 +72,13 @@ const (
 		"stop and tell the server owner, quoting request_id."
 	hintNothingPublished = " Nothing was published, so retrying with the same idempotency_key and bytes is safe."
 	hintNewTicket        = " Each ticket works once: call begin_upload again for a new ticket before retrying."
-	hintIncomplete       = " A list marked \"incomplete\": true does not prove a release is absent: " +
-		"if release_info with its token does not show it, ask the server owner before publishing again."
+	hintIncomplete       = " A list marked \"truncated\": true leaves out older releases: look them up with release_info and their token, " +
+		"and if you do not know the token, ask the server owner before publishing again. If the list is marked \"incomplete\": true, a release that neither shows may still exist: ask the server owner before publishing again."
 	hintCheckReleases = "Call list_releases to see whether the release exists. If it does, use it; " +
 		"if not, publish again with a NEW idempotency_key. " +
-		"The target of an update exists either way: if its updated_at is not later than the start of your FIRST attempt with this " +
-		"idempotency_key, the update did not go through. If it is later, that update or another one did: check the content before " +
-		"publishing again (files and bytes count the unpacked content)." + hintIncomplete
+		"The target of an update exists either way: compare its updated_at with the value it had before the update, not with your own clock. " +
+		"If it is missing or unchanged, the content has not been replaced, but a new password may already be active. If it changed, or you do not " +
+		"know the old value, check the content before publishing again (files and bytes count the unpacked content)." + hintIncomplete
 	hintPassword = "Choose a password of 8 to 72 UTF-8 bytes with no control characters (no tabs or newlines), " +
 		"or leave password out: a new release is then public and an update keeps its current access. " +
 		"reset_password generates one for an existing release."
@@ -129,8 +129,8 @@ var errorHints = map[string]string{
 		"Check release_info and ask the user to confirm the current release. For a ticket upload, call begin_upload again with the same arguments.",
 	"could not prepare confirmed publish": "The server could not prepare the release. Nothing was published, so retrying with the same " +
 		"idempotency_key and bytes is safe (for a ticket upload, call begin_upload again first). Quote request_id if it keeps failing.",
-	"release not found": "No active release of your account has this token (it may have been deleted or have expired). Call list_releases for current tokens. " +
-		"An expired release that is still listed (expired: true) can be revived: call set_expiry, or update it with expires_in_days. " +
+	"release not found": "No active release of your account has this token (it may have been deleted or have expired). Call release_info with the token, or list_releases for current tokens. " +
+		"An expired release that is still shown (expired: true) can be revived: call set_expiry, or update it with expires_in_days. " +
 		"A deleted release cannot be restored, so publish it again, without token, if you still need it. Nothing was changed." + hintIncomplete,
 	"invalid release token": "token must be the 22-character token of an existing release, as list_releases shows it. " +
 		"Leave token out to publish a new release. Nothing was published.",
@@ -157,7 +157,7 @@ var errorHints = map[string]string{
 		"while the server was working (revoked, expired, or the key registry cannot be read). Do not retry with it: ask the server owner " +
 		"for a working key, then check list_releases before publishing again." + hintIncomplete,
 	"a valid, unused upload ticket from begin_upload is required": "The upload ticket is missing, expired (tickets last 30 minutes), already used, " +
-		"or its agent key was revoked. Call begin_upload again and run the curl command it returns unchanged, including the Authorization header.",
+		"or its agent key was revoked. Call begin_upload again and run the curl command it returns: replace FILE with the quoted path and keep the rest, including the Authorization header.",
 	"expected one JSON-RPC request object":                            "Send exactly one JSON-RPC 2.0 request object per HTTP POST. This is an MCP client problem, not a problem with your content.",
 	"expected one JSON-RPC request object; batches are not supported": "Send one JSON-RPC 2.0 request object per HTTP POST instead of an array; this server does not accept batches.",
 	"MCP busy; retry with the same arguments and idempotency key":     "Too many MCP calls are running at once. Wait a few seconds and repeat the same call; for publish retries within 24 hours, keep the same agent key, idempotency_key, bytes and options.",
@@ -301,7 +301,7 @@ var errorHints = map[string]string{
 		"failed attempts count too. Wait for the window to pass, and fix the cause of earlier failures before retrying.",
 	"publisher busy; retry with the same key and bytes":                    "Another publish is running. Wait a few seconds and retry within 24 hours using the same agent key, idempotency_key, bytes and options.",
 	"publisher busy; retry with a new ticket and the same idempotency_key": "Another publish is running." + hintNewTicket + " Use the same idempotency_key and the same file.",
-	"another upload is in progress; call begin_upload again later":         "Only one upload runs at a time. Wait until it finishes." + hintNewTicket,
+	"another upload is in progress; call begin_upload again later":         "Only one upload runs at a time. Wait until it finishes: publishing can take up to 15 minutes after the last byte, even if the client is gone." + hintNewTicket,
 	"too many pending uploads; use or let them expire (30 minutes)": "The server holds at most upload.max_pending_tickets unused tickets (server_info). " +
 		"Use the tickets you already have, or wait up to 30 minutes for them to expire.",
 	"could not create upload ticket":            hintServer,

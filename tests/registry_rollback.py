@@ -28,7 +28,7 @@ import time
 
 ROOT = Path(__file__).resolve().parent.parent
 TAGS = ("v0.12.0", "v0.13.0")
-COMMENTS_TAG = "v0.15.0"  # the last release without visitor comments
+COMMENTS_TAG = "v0.15.0"  # without visitor comments; v0.16.0 stores the same
 PAGE = "<!doctype html><title>Rollback fixture</title><p>Comment on me.</p>"
 TAG = '<script src="/_fserver-comments.js" defer></script>'
 KEY = re.compile(r"[A-Za-z0-9_-]{43}\Z")

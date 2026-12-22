@@ -17,8 +17,10 @@ restore a shared release, or recover an interrupted publish.
   visitor password. If the intended audience is unclear, ask first.
 - **How long?** Pass `expires_in_days` (whole days from now, 0 = never) if the
   link must last or end. Otherwise a new release gets the server default.
-- **Keep the files?** If `default_after_expiry` in `server_info` is `delete`,
-  expiry also deletes the files. If the user only wants the link to end, pass
+- **Keep the files?** Expiry also deletes the files if `after_expiry` is
+  `delete`. A new release gets `default_after_expiry` from `server_info`. An
+  existing one keeps its own choice when you update it or call `set_expiry`:
+  check it with `release_info` first. If the user only wants the link to end, pass
   `"after_expiry": "keep"`.
 
 Leave out any option you do not want to set: an empty `password`, `token` or
@@ -37,10 +39,13 @@ Leave out any option you do not want to set: an empty `password`, `token` or
   files, names such as `credentials.json` or `secrets/`, server-side scripts,
   symbolic links, and `.gz` or `.br` copies next to their originals.
 - Set `spa` to true only for a site whose own router handles paths that are not
-  files or folders. The router must allow for the `/TOKEN/` prefix. On nested
-  routes relative paths break too: publish once to learn the token, then update
-  with `<base href="/TOKEN/">` in `index.html` and `spa` set again. That build
-  fits only this release: change the token to publish it as another one.
+  files or folders. It needs a site folder or archive with `index.html` at the
+  top level: it is refused for a single file, also with `filename`. Routes with
+  a dot, such as `/users/j.doe`, still answer 404. The router must allow for the
+  `/TOKEN/` prefix. On nested routes relative paths break too: publish once to
+  learn the token, then update with `<base href="/TOKEN/">` in `index.html` and
+  `spa` set again. That build fits only this release: change the token to publish
+  it as another one.
 
 ## Choose the publishing method
 
@@ -49,10 +54,15 @@ Leave out any option you do not want to set: an empty `password`, `token` or
 - For a small ZIP, tar, or tar.gz site whose actual bytes fit in the tool call,
   use `publish_archive`.
 - For a larger file you can read and send from a shell, use `begin_upload` and
-  run the command it returns. A ticket alone publishes nothing.
+  run the command it returns with `FILE` replaced by the quoted path. A ticket alone
+  publishes nothing.
 - For a file only the user can access, offer `upload_from_computer` when the
   client can show the upload panel. Ask the user to choose the file there. The
   panel opens before anything is published.
+
+An archive becomes a website unless you say otherwise. To share a ZIP as a
+download, pass its name as `filename` to `begin_upload`, or ask the user to tick
+**Publish as one file** in the panel.
 
 If you have neither the file bytes nor an upload panel, explain what the user
 needs to supply. For a large upload, check `server_info` first for the limits
@@ -60,8 +70,9 @@ and what fits on the disk now.
 
 ## Update a release
 
-Pass the existing `token` to any of these methods. The `/TOKEN/` link stays the
-same, but:
+Note `updated_at` from `release_info` first: it shows later whether the update
+went through. Then pass the existing `token` to any of these methods. The
+`/TOKEN/` link stays the same, but:
 
 - **All files are replaced.** Send the complete site, not only the changed
   files: anything missing from the new content is gone, and links to it break.
@@ -112,20 +123,33 @@ finished, the retry publishes nothing and returns the release as it is now. For
 a ticket upload, call `begin_upload` again with those same inputs for a fresh
 ticket. In the upload panel, use **Try again**.
 
+Within those 24 hours, always try that first. The server may still be working on
+the first attempt: an upload that arrived in full can go on publishing for up to
+15 minutes, even if the client is gone. If the answer is that it is busy or an upload is in progress, wait and
+retry with the same key.
+
 After 24 hours or with another agent key, even in the same account, a retry can
 publish again. In that case, or if the outcome is unclear, check
 `list_releases` and `release_info` first, and use a new `idempotency_key` only
 if the publish is still needed.
 
 An updated release existed before, so finding it proves nothing. Compare its
-`updated_at` (server time) with the value before the update, or with the start
-of your **first** attempt. If it is not later, the update did not go through. If
-it is later, your update or someone else's did: check the content before you
-publish again. `files` and `bytes` count the unpacked content.
+`updated_at` with the value it had before the update; do not compare it with
+your own clock.
 
-A list marked `"incomplete": true` does not prove that a release is absent: if
-`release_info` with its token does not show it, ask the server owner before
-publishing again. For other errors, follow the `hint` if there is one.
+- Missing or unchanged: the content has not been replaced. If the first attempt
+  may still be running, wait and look again. A new `password` may be
+  active all the same, so tell the user, and change it only if they ask.
+- Changed: your update or someone else's went through. Check the content before
+  you publish again.
+- You do not know the old value: check the content. `files` and `bytes` count the
+  unpacked content.
+
+A list marked `"truncated": true` leaves out older releases: look them up with
+`release_info` and their token. If you do not know the token, ask the user or the
+server owner before publishing again. If the list is marked `"incomplete": true`, a release
+that neither shows may still exist: ask the server owner before publishing
+again. For other errors, follow the `hint` if there is one.
 
 ## Share the result
 

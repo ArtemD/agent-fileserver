@@ -513,7 +513,7 @@ rewritten. Links already handed out on the old domain keep working only while
 that hostname still reaches this server, so keep it pointed here (or redirect
 it) until those links have aged out.
 
-**Upgrading to the release with visitor comments (0.16.0):** people who know a
+**Upgrading to the release with visitor comments (0.17.0):** people who know a
 release password can comment on its HTML pages. No data is migrated, and keys and
 links do not change.
 
