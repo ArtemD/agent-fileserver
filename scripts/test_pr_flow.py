@@ -103,6 +103,23 @@ class DeliveryTests(unittest.TestCase):
         self.assertFalse(self.writes)
         self.land(approved=True)
 
+    def test_product_paths_need_owner_approval(self):
+        for path in ("mcp.go", "upload.go", "publish.go", "archive_zip.go", "brand_new.go", "mcp_test.go",
+                     "ui/bridge.js", "skills/publish-release/SKILL.md", "deploy/caddy/routes.caddy",
+                     "compose.yaml", "go.mod"):
+            for files in (dict(filename=path), dict(filename="docs/moved", previous_filename=path),
+                          dict(filename=path, previous_filename="docs/moved")):
+                self.files = [files]
+                with self.subTest(files), self.assertRaisesRegex(ValueError, "owner approval"):
+                    self.land(apply=False)
+                self.land(approved=True, apply=False)
+
+    def test_docs_do_not_need_owner_approval(self):
+        for path in ("README.md", "CHANGELOG.md", "docs/MCP.md", "docs/ui/panel.go", "docs/skills/x.md"):
+            self.files = [dict(filename=path, previous_filename="docs/old.md")]
+            with self.subTest(path):
+                self.land(apply=False)
+
     def test_wrong_status_actor(self):
         self.creator = dict(login="other")
         with self.assertRaisesRegex(ValueError, "review status"):

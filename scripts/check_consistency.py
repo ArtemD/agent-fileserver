@@ -180,6 +180,38 @@ for mode in ("proxy", "direct"):
     if not options or not re.search(r"^\tlog default \{\n\t\tformat filter \{\n"
                                     r"\t\t\trequest>headers>X-Auth-Token replace REDACTED\n", options[1], re.M):
         fail(f"Caddyfile.{mode} must redact X-Auth-Token in the global log default block")
+# No other route anywhere Caddy reads: the two mode files hold only the shared
+# import (plus direct mode's loopback health site), and the shared routes hold
+# exactly these handlers.
+socket = "unix//run/agent-fileserver-api/http.sock"
+caddyfiles = {"Caddyfile.proxy": "http://:8000 {\nimport routes.caddy\n}",
+              "Caddyfile.direct": "{$FSERVER_DOMAIN} {\nimport routes.caddy\n}\n"
+                                  "http://127.0.0.1:8000 {\nbind 127.0.0.1\n"
+                                  'respond /robots.txt "User-agent: *\\nDisallow: /\\n" 200\n'
+                                  'respond "Not Found" 404\n}',
+              "routes.caddy": None}
+if {p for p in tracked() if p.startswith("deploy/caddy/")} != {"deploy/caddy/" + name for name in caddyfiles}:
+    fail("deploy/caddy must hold exactly: " + ", ".join(caddyfiles))
+for name, sites in caddyfiles.items():
+    text = "\n".join(line.strip() for line in read("deploy/caddy/" + name).splitlines()
+                     if line.strip() and not line.strip().startswith("#"))
+    if sites is not None and re.sub(r"\A\{\n.*?\n\}\n(?=http:|\{\$)", "", text, flags=re.S) != sites:
+        fail(f"deploy/caddy/{name} must add no route of its own")
+handlers = re.findall(r"^\s*((?:handle\w*|route|reverse_proxy|forward_auth|file_server|php_fastcgi|redir|import|"
+                      r"invoke|metrics|templates|acme_server)\b.*?)(?:\s*\{)?\s*$", caddy, re.M)
+if handlers != ["route", "handle @management", "reverse_proxy " + socket, "handle @upload",
+                "reverse_proxy " + socket, "handle @release", "route", "forward_auth " + socket,
+                "file_server", "handle_errors"]:
+    fail(f"deploy/caddy/routes.caddy has unexpected routes or handlers: {handlers}")
+image = re.search(r"^\s*image: caddy:(\d+\.\d+\.\d+)-alpine$", read("compose.yaml"), re.M)
+if not image:
+    fail("compose.yaml must pin the caddy image as caddy:X.Y.Z-alpine")
+for path in tracked():
+    if image and path != "CHANGELOG.md" and (ROOT / path).is_file():
+        text = (ROOT / path).read_text(encoding="utf-8", errors="replace")
+        for tag, prose in re.findall(r"\bcaddy:(\d[\w.-]*|latest|alpine)|\bCaddy v?(\d+\.\d+[\w.-]*\w)", text):
+            if (tag.removesuffix("-alpine") or prose) != image[1]:
+                fail(f"{path} names Caddy {tag or prose}, but compose.yaml runs {image[1]}")
 # Caddy does not reload a mounted Caddyfile, so upgrades recreate containers.
 force = "up -d --build --wait --force-recreate"
 direct = "docker compose -f compose.yaml -f compose.direct.yaml " + force
@@ -224,7 +256,7 @@ for command in ("FSERVER_TEST_CADDY_BIN:", "FSERVER_DISPOSABLE_HOST:",
                 "rhysd/actionlint:", "playwright@1."):
     if command not in workflow:
         fail(f"CI workflow does not run: {command}")
-workflows = [p for p in tracked() if p.startswith(".github/workflows/") and p.endswith(".yml")]
+workflows = [p for p in tracked() if p.startswith(".github/workflows/") and p.endswith((".yml", ".yaml"))]
 for path in workflows:
     if re.search(r"\b(?:statuses\s*:\s*write|write-all)\b", read(path)):
         fail(f"{path}: workflows must not write the independent review status")
@@ -240,7 +272,23 @@ for needed, why in (("security.yml", "govulncheck@v"), ("security.yml", "codeql-
 for path in workflows:
     if re.search(r"cancel-in-progress:\s*true", read(path)):
         fail(f"{path} must not cancel runs on main: use cancel-in-progress only for pull requests")
+# Outside pull requests each event and commit has its own group, so a pending run
+# that check_release.py needs is never replaced; test.yml is also called by
+# release.yml, where github.workflow is the caller's name.
+grouping = ("${{ github.workflow }}-${{ github.ref }}${{ github.event_name != 'pull_request' "
+            "&& format('-{0}-{1}', github.event_name, github.sha) || '' }}")
+for name, prefix in (("test.yml", "tests"), ("security.yml", "security")):
+    text = read(".github/workflows/" + name)
+    block = re.search(r"^concurrency:\n((?:  .*\n)+)", text, re.M)
+    settings = [line for line in block[1].splitlines() if not line.startswith("  #")] if block else []
+    if len(re.findall(r"^\s*concurrency:", text, re.M)) != 1 or settings != [
+            f"  group: {prefix}-{grouping}",
+            "  cancel-in-progress: ${{ github.event_name == 'pull_request' }}"]:
+        fail(f".github/workflows/{name} must keep its one concurrency block: pull requests grouped by ref "
+             "and cancelled, other runs grouped by ref, event and commit")
 release_workflow = read(".github/workflows/release.yml")
+if re.search(r"^\s*concurrency:", release_workflow, re.M):
+    fail("release.yml must not set concurrency: it could cancel or replace a release or its tests")
 for job, required in {
     "tests": ("needs: preflight", "uses: ./.github/workflows/test.yml"),
     "verify": ("needs: tests", "actions: read",
@@ -264,38 +312,41 @@ if "workflow_call:" not in workflow:
 
 # 5. Container hardening and pinned images (from compose's own rendered config).
 env = dict(os.environ, FSERVER_DOMAIN="files.example.com")
-rendered = subprocess.run(["docker", "compose", "--profile", "admin", "config", "--format", "json"], cwd=ROOT, env=env,
-                          capture_output=True, text=True)
-if rendered.returncode != 0:
-    fail("docker compose config failed: " + rendered.stderr.strip()[:200])
-else:
+# Explicit -f files: a local COMPOSE_FILE or override file cannot change what is checked.
+for mode, files in (("proxy", ["compose.yaml"]), ("direct", ["compose.yaml", "compose.direct.yaml"])):
+    rendered = subprocess.run(["docker", "compose", *(a for f in files for a in ("-f", f)),
+                               "--profile", "admin", "config", "--format", "json"],
+                              cwd=ROOT, env=env, capture_output=True, text=True)
+    if rendered.returncode != 0:
+        fail(f"{mode} mode: docker compose config failed: " + rendered.stderr.strip()[:200])
+        continue
     services = json.loads(rendered.stdout)["services"]
     for name in ("api", "caddy", "admin"):
         svc = services.get(name, {})
         if not svc.get("read_only") or svc.get("cap_drop") != ["ALL"] \
                 or "no-new-privileges:true" not in svc.get("security_opt", []) or svc.get("privileged"):
-            fail(f"compose service {name} must be read-only, drop ALL capabilities, no-new-privileges")
+            fail(f"{mode} mode: compose service {name} must be read-only, drop ALL capabilities, no-new-privileges")
     for name in ("api", "admin"):
         if services.get(name, {}).get("network_mode") != "none":
-            fail(f"compose service {name} must have no network (network_mode: none)")
+            fail(f"{mode} mode: compose service {name} must have no network (network_mode: none)")
     if services.get("caddy", {}).get("cap_add") not in (None, ["NET_BIND_SERVICE"]):
-        fail("caddy may add only NET_BIND_SERVICE (needed to exec the official binary)")
+        fail(f"{mode} mode: caddy may add only NET_BIND_SERVICE (needed to exec the official binary)")
     for name, user in (("api", None), ("caddy", "10002:10002")):
         if user and services.get(name, {}).get("user") != user:
-            fail(f"compose service {name} must run as {user}")
+            fail(f"{mode} mode: compose service {name} must run as {user}")
     for name in ("api", "caddy"):
         if services.get(name, {}).get("restart") != "unless-stopped":
-            fail(f"compose service {name} must restart unless-stopped")
+            fail(f"{mode} mode: compose service {name} must restart unless-stopped")
     api_mounts = {m["target"]: m for m in services.get("api", {}).get("volumes", [])}
     if not api_mounts.get("/var/lib/agent-fileserver/credentials", {}).get("read_only"):
-        fail("the API must mount the key registry read-only")
+        fail(f"{mode} mode: the API must mount the key registry read-only")
     caddy_mounts = {m["target"]: m for m in services.get("caddy", {}).get("volumes", [])}
     if not caddy_mounts.get("/srv/public", {}).get("read_only") or "/var/lib/agent-fileserver" in caddy_mounts:
-        fail("Caddy must mount only public bytes, read-only")
+        fail(f"{mode} mode: Caddy must mount only public bytes, read-only")
     for name, svc in services.items():
         image = svc.get("image", "")
         if image and not re.search(r":\d+\.\d+\.\d+(-[a-z0-9.]+)?$", image) and image != "agent-fileserver:local":
-            fail(f"compose service {name} image must be pinned to an exact version: {image}")
+            fail(f"{mode} mode: compose service {name} image must be pinned to an exact version: {image}")
 for line in re.findall(r"^FROM\s+(\S+)", read("Dockerfile"), re.M):
     if not re.search(r":\d+\.\d+\.\d+(-[a-z0-9.]+)?$", line):
         fail(f"Dockerfile base image must be pinned to an exact version: {line}")

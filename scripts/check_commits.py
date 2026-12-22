@@ -14,8 +14,8 @@ REVS are `git log` revisions, e.g. `origin/main..HEAD`. A commit passes when:
   main), `Closes #N`, `Resolves #N` or `Refs #N`; a security fix may reference
   its private advisory instead (`Refs GHSA-xxxx-xxxx-xxxx`);
 - author and committer emails are GitHub noreply addresses (public repository);
-- docs stay in sync: a commit that changes code, deployment, scripts or CI also
-  changes README.md, AGENTS.md, SECURITY.md or docs/, or says why not on its own
+- docs stay in sync: a commit that changes code (including ui/ and skills/),
+  deployment, scripts or CI also changes README.md, AGENTS.md, SECURITY.md or docs/, or says why not on its own
   line: `Docs: unchanged, <reason>`.
 Merge commits and GitHub bot commits (Dependabot) are exempt.
 
@@ -42,7 +42,7 @@ ADVISORY_REF = re.compile(r"^(?:Fixes|Refs) GHSA(?:-[23456789cfghjmpqrvwx]{4}){3
 TRAILER = re.compile(r"^[A-Za-z][A-Za-z-]*: \S")
 BOT = re.compile(r"^\d+\+[\w-]+\[bot\]@users\.noreply\.github\.com$")
 CODE = re.compile(r"^(?!.*_test\.go$)[^/]+\.go$|^(compose[^/]*\.yaml|Makefile|Dockerfile|\.env\.example|go\.mod)$"
-                  r"|^(deploy|scripts|\.githooks|\.github)/")
+                  r"|^(deploy|scripts|skills|ui|\.githooks|\.github)/")
 DOCS = re.compile(r"^(README|AGENTS|SECURITY)\.md$|^docs/")
 DOCS_WAIVER = re.compile(r"^Docs: unchanged, \S", re.M)
 SCISSORS = "# ------------------------ >8 ------------------------"
@@ -291,6 +291,12 @@ def self_test():
     assert docs_problems(["Makefile"], good)
     assert docs_problems(["api.go", "api_test.go"], good)
     assert docs_problems([".github/workflows/test.yml"], good)
+    assert docs_problems(["ui/release.html"], good)
+    assert docs_problems(["ui/bridge.js"], good)
+    assert docs_problems(["skills/publish-release/SKILL.md"], good)
+    assert not docs_problems(["ui/release.html", "docs/MCP.md"], good)
+    assert not docs_problems(["ui/release.html"], good + "Docs: unchanged, spacing only\n")
+    assert not docs_problems(["tests/ui_release.test.mjs"], good)
     assert not docs_problems(["api.go", "docs/MCP.md"], good)
     assert not docs_problems(["api_test.go", "tests/mcp_live.py"], good)
     assert not docs_problems(["api.go"], good + "Docs: unchanged, internal rename only\n")

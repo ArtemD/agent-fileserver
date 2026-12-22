@@ -53,14 +53,19 @@ FSERVER_DOMAIN=files.example.com docker compose -f compose.yaml -f compose.direc
 (missing MCP tool references in documentation or tests, test files missing here or from CI, removed
 interfaces still mentioned, unpinned actions or images) or when the compose
 hardening weakens (API network, read-only keys, non-root users, read-only root
-filesystems, capabilities, restart policy). It also fails if a secret, binary,
+filesystems, capabilities, restart policy), in proxy and direct mode, each
+rendered with explicit `-f` files so a local `COMPOSE_FILE` changes nothing. It
+fails if a file names another Caddy version than `compose.yaml` (the changelog
+excepted), if any Caddyfile in `deploy/caddy/` adds a route or handler, or if the
+workflows' concurrency grouping changes. It also fails if a secret, binary,
 large file or git-ignored file is tracked, a workflow lacks a README badge, a
 script, hook or workflow is not described in AGENTS.md, or a Markdown link points
 to a missing file.
 
 `scripts/check_commits.py` checks commits rather than files: each references an
 issue (`Fixes #N`/`Refs #N`), has a well-formed message and GitHub noreply emails,
-and changes docs whenever it changes code, deployment, scripts or CI (or says
+and changes docs whenever it changes code (including `ui/` and `skills/`),
+deployment, scripts or CI (or says
 `Docs: unchanged, <reason>`). With `--verify-issues` it also asks GitHub that each
 issue exists and fills a form's required fields. It needs `gh` with REST access
 only: the repository comes from `GITHUB_REPOSITORY` or from
@@ -345,7 +350,9 @@ owner consent for the scope listed in AGENTS.md before implementation.
    exact workflow run IDs when waiting, not a moving PR number.
 3. Preview with `python3 -B scripts/pr_flow.py land NUMBER FULL_SHA`. Add
    `--owner-approved` for an explicitly approved consequential change, including
-   sensitive paths (CI, guards, dependencies, deployment, key security code).
+   sensitive paths: CI, guards, scripts, dependencies, deployment, the agent
+   and security instructions, every root `.go` file (tests too), `ui/` and
+   `skills/`, under either name of a renamed file.
    This is a minimum path check, not a substitute for scope review. Split PRs
    above 100 files. Do not use the flag just because the command stopped.
 4. After the preview passes, repeat with `--opus-passed`. **This publishes a
@@ -410,8 +417,10 @@ and starts the real compose stack and runs every live test above against it,
 including the 100 MiB MCP upload and the 256 MiB ticket upload. Before those
 tests it runs the documented upgrade command on the running stack and checks
 that the Caddy container was replaced. Superseded
-pull-request runs are cancelled; runs for commits on `main` and for tags always
-finish.
+pull-request runs are cancelled. Other runs, here and in `security.yml`, are
+grouped by workflow, ref, event and commit, so a newer commit on `main` never
+replaces an older commit's pending run, and a release's call of the tests does
+not share a group with a direct run.
 
 `.github/workflows/security.yml` runs on push, pull requests and weekly:
 `govulncheck` against the Go version of the Dockerfile build image, and CodeQL

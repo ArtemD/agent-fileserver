@@ -15,14 +15,19 @@ BASE = f"repos/{REPO}"
 CONTEXT = "agent-review"
 ACTIONS = 15368
 JOBS = set.union(*ci.REQUIRED.values())
-SENSITIVE = (".github/", ".githooks/", "scripts/", "deploy/", "compose.", "Dockerfile",
-             "Makefile", "AGENTS.md", "CLAUDE.md", "SECURITY.md", "go.mod", "go.sum",
-             "security.go", "confirm.go", "api.go", "cli_management.go", ".env.example")
+SENSITIVE = (".github/", ".githooks/", "scripts/", "deploy/", "ui/", "skills/", "compose.",
+             "Dockerfile", "Makefile", "AGENTS.md", "CLAUDE.md", "SECURITY.md", "go.mod", "go.sum",
+             ".env.example")
 
 
 def require(ok, message):
     if not ok:
         raise ValueError(message)
+
+
+def is_sensitive(path):
+    # Every root Go file is product code or its tests; no list of names to keep up.
+    return path.startswith(SENSITIVE) or ("/" not in path and path.endswith(".go"))
 
 
 def policy():
@@ -77,7 +82,7 @@ def change(get, number, sha, approved):
             "update the branch from main and review its new head")
     files = get(f"{path}/files?per_page=100")
     require(len(files) == pr["changed_files"] > 0, "incomplete file list; split the PR")
-    sensitive = any(f.get(field, "").startswith(SENSITIVE) for f in files
+    sensitive = any(is_sensitive(f.get(field, "")) for f in files
                     for field in ("filename", "previous_filename"))
     require(approved or not sensitive, "sensitive paths need explicit owner approval")
     return pr["head"]["ref"]
