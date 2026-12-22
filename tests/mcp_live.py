@@ -377,7 +377,7 @@ class MCPLive(unittest.TestCase):
         expected = {"server_info", "list_releases", "release_info", "publish_files",
                     "publish_archive", "download_release", "delete_release",
                     "set_password", "reset_password", "remove_password", "begin_upload",
-                    "set_expiry", "upload_from_computer"}
+                    "set_expiry", "upload_from_computer", "list_visits"}
         check(expected <= tools.keys(), "required MCP tools missing")
         for name in ("publish_files", "publish_archive", "remove_password", "begin_upload"):
             check(tools[name].get("annotations", {}).get("openWorldHint") is True,
@@ -1405,7 +1405,7 @@ class MCPLive(unittest.TestCase):
               "server/discover does not advertise the MCP Apps extension")
         status, listed = self.rpc_20260728("tools/list", {})
         tools = (listed.get("result") or {}).get("tools", [])
-        check(status == 200 and len(tools) == 13
+        check(status == 200 and len(tools) == 14
               and any(str(t.get("_meta", {}).get("ui", {}).get("resourceUri", "")).startswith(
                   "ui://agent-fileserver/") for t in tools),
               "sessionless tools/list lost tools or panel links")

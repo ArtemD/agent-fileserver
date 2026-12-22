@@ -341,7 +341,8 @@ address, cookie, visitor ID, `User-Agent` text or full referrer is stored, and
 visits are not linked to each other. This is still not anonymity: when a link
 went to one person, the visit times say something about that person, and a
 referring subdomain can name an organisation or a person. Visit times older than
-90 days are removed, hourly and whenever a record is read or written.
+90 days are never returned. They are removed from disk hourly, but not while the
+service is stopped or free space is below the publishing reserve.
 
 **Untrusted input.** Every value comes from a visitor. Browser and system names
 are fixed lists, the referrer must pass as a public domain name, and the country
