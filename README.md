@@ -338,8 +338,9 @@ sudo tail -F logs/access.json              # every request, keys redacted
 ```
 
 **Upgrading?** Follow the [upgrade procedure](docs/INSTALL.md#upgrades) before
-changing versions. Check the release notes, back up your data and follow the
-steps for your deployment mode. Changing
+changing versions. Read it and the changelog from the release you upgrade to: the
+files in an installed checkout are as old as the install. Back up your data and
+follow the steps for your deployment mode. Changing
 `FSERVER_DOMAIN` moves every release link to the new domain at once (see
 [docs/INSTALL.md](docs/INSTALL.md#upgrades)).
 

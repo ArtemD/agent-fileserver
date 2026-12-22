@@ -232,18 +232,29 @@ Do every upgrade, by hand or by an agent, in this order:
 
 1. **Find the installed version:** `git describe --tags` in the checkout, or
    `version` in `server_info`.
-2. **Read what changed:** every `CHANGELOG.md` section after the installed
-   version up to the target, and every **Upgrading to …** note below for those
-   versions. Notes are newest first and name their version. Do the steps of
-   each note you pass, oldest first, also when you skip versions. Read them
-   all before you start: some steps come before the upgrade. Coming from a
-   version before 0.10.1, do steps 0 and 1 of its note before anything stops
-   or recreates the containers, including a step of an older note.
+2. **Read what changed, from the target release.** The files in your checkout are
+   as old as the installed version and lack the newer notes. Get the tags, pick
+   the target (the first command lists the newest) and read its files. This does
+   not change the checkout:
+
+   ```sh
+   git fetch --tags && git tag --list 'v*' --sort=-v:refname | head -5
+   git show vX.Y.Z:docs/INSTALL.md   # this procedure, the notes, the backup steps
+   git show vX.Y.Z:CHANGELOG.md
+   ```
+
+   Follow that version of this page from here on. Read every changelog section
+   after the installed version up to the target, and every **Upgrading to …**
+   note for those versions. Notes are newest first and name their version. Do
+   the steps of each note you pass, oldest first, also when you skip
+   versions. Read them all before you start: some steps come before the
+   upgrade. Coming from a version before 0.10.1, do steps 0 and 1 of its note
+   before anything stops or recreates the containers, including a step of an
+   older note.
 3. **Back up** the data directory ([Backups and restore](#backups-and-restore)).
 4. **Upgrade** to a tested release tag (not `main`):
 
    ```sh
-   git fetch --tags
    git checkout vX.Y.Z
    FSERVER_VERSION=$(git describe --tags --always --dirty) docker compose up -d --build --wait --force-recreate
    ```

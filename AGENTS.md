@@ -189,11 +189,17 @@ Verify with `python3 tests/mcp_live.py`.
 
 ## Upgrading (for agents asked to "upgrade" or "update" an install)
 
+The files in an installed checkout, this one included, are as old as the
+install. First run `git fetch --tags`, pick the target release and read
+`git show vX.Y.Z:AGENTS.md` (this section), `git show vX.Y.Z:docs/INSTALL.md`
+and `git show vX.Y.Z:CHANGELOG.md`; those replace the files in the checkout.
+
 Follow docs/INSTALL.md [Upgrades](docs/INSTALL.md#upgrades) step by step; never
 skip the backup or a note's steps. In short: find the installed version, read
-every CHANGELOG section and **Upgrading to …** note between it and the target,
-back up `data/`, check out a release tag (never `main` for an install), rebuild
-with `docker compose up -d --build --wait --force-recreate`
+every CHANGELOG section and **Upgrading to …** note between it and the target
+(some have steps that come before the upgrade), back up `data/`, check out a
+release tag (never `main` for an install), rebuild with
+`docker compose up -d --build --wait --force-recreate`
 (direct mode: `docker compose -f compose.yaml -f compose.direct.yaml up -d --build --wait --force-recreate`;
 on exe.dev: `scripts/exe-dev-up.sh`), do the notes' steps, then verify with
 `server_info`, `token list` and `python3 tests/mcp_live.py`. Run only the

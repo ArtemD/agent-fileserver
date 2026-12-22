@@ -10,6 +10,13 @@ Each release on GitHub also lists every commit and the issues it closed.
 
 ## [Unreleased]
 
+### Fixed
+
+- The upgrade guide, also for agents, now starts by reading the notes of the
+  target release. An installed checkout lacks them, so steps that come before the
+  upgrade could be missed
+  ([#103](https://github.com/ArtemD/agent-fileserver/issues/103)).
+
 ## [0.11.0] - 2026-12-22
 
 ### Changed
