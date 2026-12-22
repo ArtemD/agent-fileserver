@@ -44,7 +44,9 @@ Each release on GitHub also lists every commit and the issues it closed.
   ([#96](https://github.com/ArtemD/agent-fileserver/issues/96)).
 - An update with invalid arguments is refused before the user is asked to confirm
   it ([#92](https://github.com/ArtemD/agent-fileserver/issues/92)).
-
+- An error while writing the gzip copy of a file stops the publish instead of
+  being ignored, which could leave visitors a broken file
+  ([#102](https://github.com/ArtemD/agent-fileserver/issues/102)).
 - A named pipe in place of a release's record no longer blocks the service
   ([#97](https://github.com/ArtemD/agent-fileserver/issues/97)).
 

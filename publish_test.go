@@ -727,3 +727,11 @@ func TestURLBuiltFromCurrentBaseURL(t *testing.T) {
 		t.Fatalf("delete: %s %v", got.URL, err)
 	}
 }
+
+func TestGzipErrorStopsThePublish(t *testing.T) {
+	s := testStore(t)
+	// A directory opens but cannot be read, which fails the gzip copy.
+	if err := s.compress(t.TempDir()); err == nil || strings.Contains(err.Error(), "brotli") {
+		t.Fatal("gzip error lost:", err)
+	}
+}

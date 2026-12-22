@@ -854,16 +854,16 @@ func (s *store) compressContext(ctx context.Context, src string) error {
 			defer os.Remove(name)
 			var e error
 			if kind == "gz" {
-				in, e := os.Open(src)
-				if e != nil {
+				in, openErr := os.Open(src)
+				if openErr != nil {
 					tmp.Close()
-					return e
+					return openErr
 				}
-				z, e := gzip.NewWriterLevel(tmp, 6)
-				if e != nil {
+				z, levelErr := gzip.NewWriterLevel(tmp, 6)
+				if levelErr != nil {
 					in.Close()
 					tmp.Close()
-					return e
+					return levelErr
 				}
 				_, copyErr := io.Copy(z, contextReader{ctx, in})
 				e = errors.Join(copyErr, z.Close(), in.Close())
