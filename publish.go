@@ -589,7 +589,7 @@ func (s *store) publishRelease(ctx context.Context, source string, o releaseOpti
 	}
 	warning := ""
 	if !r.single && !r.hasIndex {
-		warning = "no root index.html: the directory URL will return 404; individual file URLs remain usable"
+		warning = noRootWarning
 	}
 	return m, warning, nil
 }

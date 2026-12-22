@@ -52,9 +52,9 @@ the [panels](#panels-mcp-apps) and the publishing skill's Markdown.
 
 ## Publishing skill
 
-`publish-release` guides an agent through choosing a publish tool, recovering
-an interrupted publish, and sharing the resulting link with its access and
-expiry. Hosts supporting the Skills extension can load it on demand. Clients
+`publish-release` guides an agent through preparing a site, choosing a publish
+tool, updating a release in place, recovering an interrupted publish, and
+sharing the resulting link with its access and expiry. Hosts supporting the Skills extension can load it on demand. Clients
 can also publish directly with the same tools and follow their descriptions,
 results, and retry hints.
 
@@ -167,7 +167,8 @@ plain tar (`tar -cf media.tar -C dir .`) or a stored ZIP (`zip -0 -r`);
 compressing them again costs time and saves nothing. Stronger codecs would not
 let you publish more: `max_extract_bytes` caps the unpacked total and by
 default equals the upload limit (see `server_info`). Keep relative asset paths. Serve
-`index.html` at a directory root; otherwise the root intentionally returns 404.
+`index.html` at a directory root; otherwise the root intentionally returns 404,
+and the `notice` of the publish result starts by saying so.
 `spa: true` enables only extensionless client routes; it is not a global
 fallback.
 

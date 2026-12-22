@@ -165,3 +165,14 @@ func TestMCPSkillFallbackAndRefusals(t *testing.T) {
 		}
 	}
 }
+
+// The skill covers what an agent cannot see in a tool result: how releases are
+// served, what an update replaces and how visitors sign in.
+func TestPublishSkillCoversSitesAndUpdates(t *testing.T) {
+	for _, want := range []string{"index.html", "/TOKEN/", "`spa`", "`download_release`", "`updated_at`",
+		"`set_password`", "`set_expiry`", "`expires_in_days`", "`default_after_expiry`", "`viewer`", "`notice`"} {
+		if !strings.Contains(publishSkillMarkdown, want) {
+			t.Errorf("the skill does not mention %s", want)
+		}
+	}
+}

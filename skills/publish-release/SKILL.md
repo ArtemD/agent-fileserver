@@ -1,12 +1,45 @@
 ---
 name: publish-release
-description: "Publish or update a static site, archive, or file with Agent Fileserver. Choose an upload method, recover an interrupted publish, and share the link with its access and expiry."
+description: "Publish or update a static site, archive, or file with Agent Fileserver. Prepare the files, choose an upload method, update a shared link in place, restore an expired link, recover an interrupted publish, and share the link with its access and expiry."
 ---
 
 # Publish with Agent Fileserver
 
-Use this workflow when the user asks to publish a file or site, update a shared
-release, or recover an interrupted publish.
+Use this workflow when the user asks to publish a file or site, update or
+restore a shared release, or recover an interrupted publish.
+
+## Before publishing
+
+- **New or update?** To change something already shared, update it with its
+  `token`, so the link stays the same. The token is the first part of the link
+  path, `/TOKEN/`, or in `list_releases`. Omit it only for a new link.
+- **Who may see it?** New releases are public unless the publish includes a
+  visitor password. If the intended audience is unclear, ask first.
+- **How long?** Pass `expires_in_days` (whole days from now, 0 = never) if the
+  link must last or end. Otherwise a new release gets the server default.
+- **Keep the files?** If `default_after_expiry` in `server_info` is `delete`,
+  expiry also deletes the files. If the user only wants the link to end, pass
+  `"after_expiry": "keep"`.
+
+Leave out any option you do not want to set: an empty `password`, `token` or
+`filename` is refused. Keep management keys and upload tickets out of chat.
+
+## Prepare a site
+
+- Publish the built output (such as `dist/`), not the project folder.
+- Put `index.html` at the top level. Without it the release link itself answers
+  404 and only links to the files work; the `notice` in the result says so.
+- Use relative asset paths (`./app.js`, not `/app.js`), because a release is
+  served under `/TOKEN/`. In a bundler, set a relative base before building.
+- Check the files for passwords, API keys and private data. The server refuses
+  some file names, but does not look for secrets inside files.
+- Remove what the server refuses: dotfiles, `node_modules`, source maps, key
+  files, server-side scripts, symbolic links, and `.gz` or `.br` copies next to
+  their originals.
+- Set `spa` to true only for a site whose own router handles paths that are not
+  files or folders. The router must allow for the `/TOKEN/` prefix. On nested
+  routes relative paths break too: publish once to learn the token, then update
+  with `<base href="/TOKEN/">` in `index.html`.
 
 ## Choose the publishing method
 
@@ -14,55 +47,79 @@ release, or recover an interrupted publish.
   `index.html` gives the user a site at the release root.
 - For a small ZIP, tar, or tar.gz site whose actual bytes fit in the tool call,
   use `publish_archive`.
+- For a larger file you can read and send from a shell, use `begin_upload` and
+  run the command it returns. A ticket alone publishes nothing.
 - For a file only the user can access, offer `upload_from_computer` when the
   client can show the upload panel. Ask the user to choose the file there. The
   panel opens before anything is published.
-- For a large file with an approved way to transfer its bytes, use
-  `begin_upload`. The ticket starts the transfer workflow. If the client has
-  neither the file bytes nor an upload panel, explain what the user needs to
-  supply or suggest a client with the upload panel.
 
-Leave out any option you do not want to set: an empty `password`, `token` or
-`filename` is refused.
+If you have neither the file bytes nor an upload panel, explain what the user
+needs to supply. For a large upload, check `server_info` first for the limits
+and what fits on the disk now.
 
-New releases are public unless the publish includes a visitor password. If
-the intended audience is unclear, ask before publishing. Keep management
-keys and upload tickets out of chat. When updating a shared release, use its
-existing token. For a single-file release, use the same filename to keep
-the exact link.
+## Update a release
+
+Pass the existing `token` to any of these methods. The `/TOKEN/` link stays the
+same, but:
+
+- **All files are replaced.** Send the complete site, not only the changed
+  files: anything missing from the new content is gone, and links to it break.
+  If you do not have the other files, get them with `download_release` (up to
+  1 MiB) or ask the user for them.
+- **`spa` is not remembered.** Pass `"spa": true` again for a site that needs it.
+- Label, password and expiry stay as they are unless you pass new values.
+- For a single-file release, use the same filename to keep the exact link.
+- An expired release needs `expires_in_days`, or the answer is
+  `release not found`.
+
+The client may ask the user to confirm. If the user declines, nothing changes:
+do not retry unless they ask.
+
+To change only the access or the expiry, do not publish again: use
+`set_password` or `set_expiry`.
 
 ## Recover an interrupted publish
 
 Retry within 24 hours of the first attempt using the same agent key,
-`idempotency_key`, file bytes, and publish options. After 24 hours or with
-another agent key, even in the same account, a retry can create a duplicate.
-Check `list_releases` and, if needed, `release_info` first. Do the same if
-the outcome is unclear. A list marked `"incomplete": true` does not prove
-that a release is absent: if `release_info` with its token does not show it,
-ask the server owner before publishing again. For a ticket upload, call `begin_upload`
-again for a fresh ticket using those same inputs. In the upload panel, use
-**Try again** to keep the original file and settings.
+`idempotency_key`, file bytes, and publish options. If the first attempt
+finished, the retry publishes nothing and returns the release as it is now. For
+a ticket upload, call `begin_upload` again with those same inputs for a fresh
+ticket. In the upload panel, use **Try again**.
 
-Retrying an update with the same inputs does not ask the user again and never
-publishes a second time. If it reports that the earlier result is not
-available, check `list_releases` and `release_info`, and use a new
-`idempotency_key` only if the update is still needed.
+After 24 hours or with another agent key, even in the same account, a retry can
+publish again. In that case, or if the outcome is unclear, check
+`list_releases` and `release_info` first, and use a new `idempotency_key` only
+if the publish is still needed. An updated release existed before, so finding
+it proves nothing: check whether `updated_at`, `files` and `bytes` changed.
+
+A list marked `"incomplete": true` does not prove that a release is absent: if
+`release_info` with its token does not show it, ask the server owner before
+publishing again. For other errors, follow the `hint` if there is one.
 
 ## Share the result
 
-Wait for the release result. Use its `url`, `protected`, and `expires_at`
-fields to tell the user the link, whether it needs a visitor password, and
-when it expires. A null `expires_at` means the link has no scheduled expiry.
-Use the returned date even when the user never set an expiry. For a change
-to an existing link's expiry, use `set_expiry` when the user asks for it.
+Wait for the release result; an open panel or a ticket is not a publish. Then
+tell the user:
+
+- the link, from `url`. If `notice` says that the link answers 404, fix the
+  site first or share the link of a file;
+- if `protected` is true, that visitors sign in with the username `viewer` and
+  the visitor password;
+- when the link stops working, from `expires_at`, even if the user never set
+  an expiry. Null means it has no scheduled expiry.
+
+If the user later asks whether the link was opened, use `list_visits`.
 
 ## Expiry and deletion
 
 Expiry stops the link: visitors get 404. It does not delete anything unless
-the release's `after_expiry` is `delete`. A kept release shows `expired: true`
-and `set_expiry` with `after_expiry` `keep` makes it work again with the same
-URL, content and password. If `after_expiry` is `delete`, tell the user that
-the files are removed permanently at `expires_at`.
+the release's `after_expiry` is `delete`; then tell the user that the files are
+removed permanently after `expires_at`.
+
+To restore an expired link, call `set_expiry`: the URL, content and password
+stay the same. This works while `release_info` still shows the release. If its
+`after_expiry` is `delete`, do it at once and pass `keep` if the files should
+stay. A deleted release cannot be restored.
 
 Only choose `after_expiry` `delete`, or call `delete_release`, when the user
 explicitly asks for it. Never delete expired releases as cleanup or to free
