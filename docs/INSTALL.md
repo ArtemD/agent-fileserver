@@ -152,8 +152,9 @@ the key registry read-only, so a compromised service cannot mint keys.
 
 All long-running containers have a read-only root filesystem, drop all Linux
 capabilities (Caddy keeps only the one its official binary needs to start), set
-no-new-privileges and restart `unless-stopped`. `api` and `caddy` have health
-checks; `geoip` has none, so read its log. Docker logs rotate at 10 MB × 5 per
+no-new-privileges and restart `unless-stopped`. All have health checks, but
+`geoip` being healthy says only that its container runs, not that a download
+worked: see its log and `server_info`. Docker logs rotate at 10 MB × 5 per
 container.
 
 ## Panels in the chat
@@ -354,7 +355,7 @@ certificates.
 ## Logs and status
 
 ```sh
-docker compose ps                         # health of api and caddy
+docker compose ps                         # health of the containers
 docker compose logs -f api                # MCP operations audit and expiry deletions (never secrets)
 docker compose logs geoip                 # country database checks, if enabled
 docker compose logs -f caddy              # Caddy's own errors, keys redacted
@@ -419,8 +420,8 @@ Do every upgrade, by hand or by an agent, in this order:
    Recreating the containers drops pending upload tickets and confirmations:
    clients ask for new ones.
 5. **Do the notes' steps** that come after the upgrade.
-6. **Verify:** `docker compose ps` shows `api` and `caddy` healthy (and `geoip`
-   running, if you enabled it), `server_info`
+6. **Verify:** `docker compose ps` shows `api` and `caddy` healthy (and `geoip`,
+   if you enabled it), `server_info`
    reports the new `version`, `token list` still lists your keys, and
    `python3 tests/mcp_live.py` passes. It works in an account of its own with a
    one-day key it revokes, so it never sees or touches your releases.

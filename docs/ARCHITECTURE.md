@@ -472,7 +472,7 @@ has **no network** (`network_mode: none`); Caddy reaches it only through a Unix
 socket on a shared volume. The API mounts the key registry read-only; only the
 on-demand `admin` container can change keys. Caddy mounts only `data/public`,
 read-only. Containers restart `unless-stopped`; `api` and `caddy` have health
-checks, and a crashed API removes its own stale socket on restart. No container memory/CPU limits are
+checks, the one of `geoip` says only that its container runs, and a crashed API removes its own stale socket on restart. No container memory/CPU limits are
 set by default; add them in compose if your host needs them.
 
 Default limits for MCP inline publishing: 100 MiB archive wire/decoded input,

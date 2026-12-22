@@ -62,7 +62,7 @@ upgrade notes excepted), if a workflow's `caddy:` tag is not exactly that
 `X.Y.Z-alpine`, if another Compose file is tracked, or if the workflows' concurrency
 grouping changes. It renders both modes with and without the `geoip` profile:
 without it there is no `geoip` service; with it the updater has its exact user,
-only its own network and volume, no ports and no healthcheck, and `api` mounts the
+only its own network and volume, no ports and its own healthcheck, and `api` mounts the
 volume read-only. Every edit in `deploy/caddy/` needs a new digest in the script:
 check first that it adds no route. A Caddy update must change every file that
 names the image tag. `python3 -B scripts/test_check_consistency.py` puts such
@@ -314,7 +314,8 @@ docker compose --profile geoip rm -sf geoip
 stack: it changes the stack and restores it. It seeds a synthetic database from
 `tests/geoip_fixture.py` into the `geoip` volume, enables the profile and
 `FSERVER_COUNTRY_SOURCE=dbip`, checks the country of visits and `server_info`,
-and disables it again. It makes no request to db-ip.com.
+and disables it again. It makes no request to db-ip.com. It skips the countries
+of visits in direct mode or with recording off, but fails instead when `CI=true`.
 
 Start the stack (`docker compose up -d --build --wait`), then:
 

@@ -393,8 +393,10 @@ func TestServerInfoCountry(t *testing.T) {
 	}
 }
 
-func TestServeServiceLoadsTheCountryDatabase(t *testing.T) {
-	f := testAPIWithConfig(t, apiConfig{MinFreeBytes: 1, CountryFile: fixtureFile(t)})
+func TestServeServiceFollowsTheCountryDatabase(t *testing.T) {
+	path := fixtureFile(t)
+	f := testAPIWithConfig(t, apiConfig{MinFreeBytes: 1, CountryFile: path})
+	f.a.country.interval = 10 * time.Millisecond
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	dir := t.TempDir()
@@ -408,6 +410,8 @@ func TestServeServiceLoadsTheCountryDatabase(t *testing.T) {
 	if got := f.a.country.lookup(fixtureIP); got != "FI" {
 		t.Fatal("not loaded before requests are served:", got)
 	}
+	install(t, path, otherFixture(t))
+	waitFor(t, "the replaced database", func() bool { return f.a.country.lookup(fixtureIP) == "NO" })
 	cancel()
 	select {
 	case err := <-served:

@@ -131,10 +131,10 @@ try:
     assert len(networks) == 1 and networks[0].endswith("_geoip"), ("updater networks", networks)
     assert [(m["Type"], m["Destination"], m["RW"]) for m in updater["Mounts"]] == [("volume", "/geoip", True)], \
         "the updater must mount only the database volume"
-    assert updater["State"]["Running"] and host["RestartPolicy"]["Name"] == "unless-stopped", "updater not running"
-    # The image has both directories; with nothing mounted they are empty.
+    assert updater["State"]["Health"]["Status"] == "healthy", "updater not healthy"
+    assert host["RestartPolicy"]["Name"] == "unless-stopped", "updater restart policy"
+    # The image has the directory; with nothing mounted it is empty.
     assert run_in("geoip", 'test -z "$(ls -A /var/lib/agent-fileserver)"') == 0, "the updater sees service data"
-    assert run_in("geoip", 'test -z "$(ls -A /run/agent-fileserver-api)"') == 0, "the updater sees the API socket"
     deadline = time.monotonic() + 30
     while True:
         lines = compose([*GEOIP, "logs", "--no-color", "--no-log-prefix", "geoip"]).splitlines()
@@ -165,6 +165,8 @@ try:
         token = fixture.publish(page)["token"]
     recording = fixture.tool("server_info", {})["visits"]["recording"]
     trusted = recording and forwarded_for_is_trusted()
+    # CI runs proxy mode with recording on: a skip there would hide a fault.
+    assert trusted or os.environ.get("CI") != "true", ("visits cannot be checked in CI", recording)
     if trusted:
         open_page(token, "203.0.113.42")
         assert countries(token, 1) == ["FI"], "the country did not come from the database"

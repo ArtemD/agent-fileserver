@@ -347,7 +347,8 @@ for mode, files in (("proxy", ["compose.yaml"]), ("direct", ["compose.yaml", "co
              and not network.get("external"), "use an ordinary bridge network of this project"),
             (not geoip.get("ports"), "publish no ports"),
             (mounted == [("volume", "geoip", "/geoip", False)], "mount only the geoip volume at /geoip"),
-            (geoip.get("healthcheck") == {"disable": True}, "disable the image's healthcheck"),
+            (geoip.get("healthcheck", {}).get("test") == ["CMD", "true"],
+             "replace the image's healthcheck with one that needs no API or download"),
             (geoip.get("command") == ["geoip-update"] and not geoip.get("entrypoint"), "run only geoip-update"),
             (not geoip.get("cap_add"), "add no capabilities"),
             (geoip.get("image") == "agent-fileserver:local" and "build" not in geoip

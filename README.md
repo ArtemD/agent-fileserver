@@ -383,7 +383,7 @@ can contain at most 65,534 entries.
 ## Operate
 
 ```sh
-docker compose ps                          # health of api and caddy
+docker compose ps                          # health of the containers
 docker compose logs -f api                 # MCP operations audit (never secrets)
 docker compose logs geoip                  # country database checks, if enabled
 sudo tail -F logs/access.json              # every request, keys redacted

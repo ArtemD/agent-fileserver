@@ -122,9 +122,16 @@ services:
     pull_policy: never
     user: "10003:10003"
     command: ["geoip-update"]
-    # The image's check asks the API socket, which this container does not have.
+    # The image's check asks the API socket, which this container does not have,
+    # and `up --wait` fails on a service with its check disabled. This one says
+    # only that the container, so the updater, runs: a failed download must not
+    # fail an install or upgrade. server_info shows the state of the database.
     healthcheck:
-      disable: true
+      test: ["CMD", "true"]
+      interval: 30s
+      timeout: 5s
+      start_period: 10s
+      retries: 3
     networks: [geoip]
     volumes:
       - geoip:/geoip
