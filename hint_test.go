@@ -18,6 +18,10 @@ func TestUploadHintsNameEveryArgument(t *testing.T) {
 			}
 		}
 	}
+	// This one can also arrive after a ticket was used.
+	if !strings.Contains(errorHints["could not maintain private API state"], "call begin_upload again") {
+		t.Error("the hint does not say that a ticket upload needs a new ticket")
+	}
 	if !strings.Contains(hintPassword, "update keeps its current access") {
 		t.Error("password hint does not cover updates:", hintPassword)
 	}

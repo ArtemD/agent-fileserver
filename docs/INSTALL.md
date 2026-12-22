@@ -467,8 +467,9 @@ To restore, keep publishing clients and `/mcp` closed until the checks pass:
    ```
 
    If the move fails, for example because the directory is a mount point, nothing
-   is extracted: move its contents elsewhere first. The archive holds a directory named like the one backed up; rename it to
-   your `FSERVER_DATA_DIR` if they differ.
+   is extracted: move its contents elsewhere, then run only the `tar` command. The
+   archive holds a directory named like the one backed up; rename it to your
+   `FSERVER_DATA_DIR` if they differ.
 4. A restored key registry can bring back revoked keys and lacks newer ones.
    Before starting the service, compare `token list` with step 1 and revoke
    again every key that was revoked since the backup:

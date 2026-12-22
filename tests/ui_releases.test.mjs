@@ -359,9 +359,60 @@ await run("ui_releases", {
         await row.getByRole("button", { name: "Open" }).tap();
         await row.getByText("Could not open the link").waitFor();
         await expectPhoneFit(panel, "refused Open, " + openLink);
+        await panel.page.evaluate(() => { window.__openLink = ""; });
+        const again = row.getByRole("button", { name: "Open" });
+        await again.press("Enter");
+        await row.getByText("Could not open the link").waitFor({ state: "detached" });
+        assert.equal(await again.evaluate((n) => n === document.activeElement), true, "focus stays on Open");
         await finish(panel);
       }
     }
+  },
+
+  "focus stays on Confirm delete when another row changes, and returns after a failed delete": async () => {
+    let release;
+    const gate = new Promise((r) => { release = r; });
+    const panel = await open(listResult(sample()), async (name) => {
+      if (name === "delete_release") { return textResult({ error: "could not delete release", hint: "Retry." }, true); }
+      await gate;
+      return textResult({ ...sample()[1], expires_at: null });
+    });
+    const focused = (locator) => locator.evaluate((n) => n === document.activeElement);
+    await rowFor(panel, tok(2)).getByRole("button", { name: "Keep forever" }).click();
+    const row = rowFor(panel, tok(1));
+    await row.getByRole("button", { name: "Delete", exact: true }).click();
+    release();
+    await rowFor(panel, tok(2)).getByText("Never").waitFor();
+    const confirm = row.getByRole("button", { name: "Confirm delete" });
+    assert.equal(await focused(confirm), true, "focus kept while the rows are redrawn");
+    await armed(panel);
+    await confirm.press("Enter");
+    await row.getByText("could not delete release").waitFor();
+    assert.equal(await focused(row.getByRole("button", { name: "Delete", exact: true })), true, "focus back after a failure");
+    await finish(panel);
+  },
+
+  "a failed delete never takes the keyboard from the host": async () => {
+    let fail;
+    const gate = new Promise((r) => { fail = r; });
+    const panel = await open(listResult(sample()), async () => {
+      await gate;
+      return textResult({ error: "could not delete release", hint: "Retry." }, true);
+    });
+    await panel.page.evaluate(() => document.body.append(document.createElement("textarea")));
+    const chat = panel.page.locator("textarea");
+    const row = rowFor(panel, tok(1));
+    await row.getByRole("button", { name: "Delete", exact: true }).click();
+    await armed(panel);
+    await row.getByRole("button", { name: "Confirm delete" }).click();
+    await chat.click();
+    fail();
+    await row.getByText("could not delete release").waitFor();
+    await panel.page.keyboard.type("keep it online", { delay: 60 });
+    assert.equal(await chat.inputValue(), "keep it online");
+    assert.equal(await row.getByRole("button", { name: "Confirm delete" }).count(), 0);
+    assert.equal(panel.calls.length, 1);
+    await finish(panel);
   },
 
   "keep forever sends set_expiry 0 and updates the row": async () => {

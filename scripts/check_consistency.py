@@ -204,6 +204,13 @@ for path in tracked():
         for tag in re.findall(r"\bcaddy:(\d+\.\d+\.\d+|[\d.]*-?alpine|latest)\b", text):
             if tag != image[1]:
                 fail(f"{path} names caddy:{tag}, but compose.yaml runs {image[1]}")
+# CI runs exactly the deployed image: no floating or partial tag, such as caddy:2.
+# (In deploy/caddy:/etc/caddy:ro both are mount paths, not images.)
+for path in tracked():
+    if image and path.startswith(".github/workflows/") and (ROOT / path).is_file():
+        for tag in re.findall(r"""(?<!/etc/)\bcaddy:([^\s'"\\)/][^\s'"\\)]*)""", read(path)):
+            if tag != image[1] + "-alpine":
+                fail(f"{path} must run caddy:{image[1]}-alpine, not caddy:{tag}")
 # Caddy does not reload a mounted Caddyfile, so upgrades recreate containers.
 force = "up -d --build --wait --force-recreate"
 direct = "docker compose -f compose.yaml -f compose.direct.yaml " + force

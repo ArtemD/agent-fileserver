@@ -45,7 +45,7 @@ fi
 name=$(sed -n 's/^FSERVER_DOMAIN=\(.*\)\.exe\.xyz$/\1/p' .env)
 cat <<NEXT
 
-Running. Next steps (skip those already done):
+Running. Next steps, after any upgrade notes (skip those already done):
   1. From your own computer, publish port 8000 and make it public:
        ssh exe.dev share port ${name:-VMNAME} 8000
        ssh exe.dev share set-public ${name:-VMNAME}
