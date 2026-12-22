@@ -39,12 +39,13 @@ Leave out any option you do not want to set: an empty `password`, `token` or
   files, names such as `credentials.json` or `secrets/`, server-side scripts,
   symbolic links, and `.gz` or `.br` copies next to their originals.
 - Set `spa` to true only for a site whose own router handles paths that are not
-  files or folders. It needs a site of more than one file with `index.html` at
-  the top level, and does not serve routes with a dot, such as `/users/j.doe`.
-  The router must allow for the `/TOKEN/` prefix. On nested
-  routes relative paths break too: publish once to learn the token, then update
-  with `<base href="/TOKEN/">` in `index.html` and `spa` set again. That build
-  fits only this release: change the token to publish it as another one.
+  files or folders. It needs a site folder or archive with `index.html` at the
+  top level: it is refused for a single file, also with `filename`. Routes with
+  a dot, such as `/users/j.doe`, still answer 404. The router must allow for the
+  `/TOKEN/` prefix. On nested routes relative paths break too: publish once to
+  learn the token, then update with `<base href="/TOKEN/">` in `index.html` and
+  `spa` set again. That build fits only this release: change the token to publish
+  it as another one.
 
 ## Choose the publishing method
 
@@ -102,12 +103,15 @@ publish again. In that case, or if the outcome is unclear, check
 if the publish is still needed.
 
 An updated release existed before, so finding it proves nothing. Compare its
-`updated_at` (server time) with the value before the update, or with the start
-of your **first** attempt. If it is missing or not later, the content was not
-replaced, but a new `password` may already be active: tell the user, and set it
-again with `set_password` if in doubt. If it is later, your update or someone
-else's went through: check the content before you publish again. `files` and
-`bytes` count the unpacked content.
+`updated_at` with the value it had before the update; do not compare it with
+your own clock.
+
+- Missing or unchanged: the content was not replaced. A new `password` may be
+  active all the same, so tell the user, and change it only if they ask.
+- Changed: your update or someone else's went through. Check the content before
+  you publish again.
+- You do not know the old value: check the content. `files` and `bytes` count the
+  unpacked content.
 
 A list marked `"truncated": true` (only the newest releases) or
 `"incomplete": true` does not prove that a release is absent. If `release_info`

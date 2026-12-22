@@ -76,9 +76,9 @@ const (
 		"if release_info with its token does not show it, ask the server owner before publishing again."
 	hintCheckReleases = "Call list_releases to see whether the release exists. If it does, use it; " +
 		"if not, publish again with a NEW idempotency_key. " +
-		"The target of an update exists either way: if its updated_at is missing or not later than the start of your FIRST attempt " +
-		"with this idempotency_key, the content was not replaced, but a new password may already be active. If it is later, that update or another one did: check the content before " +
-		"publishing again (files and bytes count the unpacked content)." + hintIncomplete
+		"The target of an update exists either way: compare its updated_at with the value it had before the update, not with your own clock. " +
+		"If it is missing or unchanged, the content was not replaced, but a new password may already be active. If it changed, or you do not " +
+		"know the old value, check the content before publishing again (files and bytes count the unpacked content)." + hintIncomplete
 	hintPassword = "Choose a password of 8 to 72 UTF-8 bytes with no control characters (no tabs or newlines), " +
 		"or leave password out: a new release is then public and an update keeps its current access. " +
 		"reset_password generates one for an existing release."
@@ -157,7 +157,7 @@ var errorHints = map[string]string{
 		"while the server was working (revoked, expired, or the key registry cannot be read). Do not retry with it: ask the server owner " +
 		"for a working key, then check list_releases before publishing again." + hintIncomplete,
 	"a valid, unused upload ticket from begin_upload is required": "The upload ticket is missing, expired (tickets last 30 minutes), already used, " +
-		"or its agent key was revoked. Call begin_upload again and run the curl command it returns unchanged, including the Authorization header.",
+		"or its agent key was revoked. Call begin_upload again and run the curl command it returns: replace FILE with the path and keep the rest, including the Authorization header.",
 	"expected one JSON-RPC request object":                            "Send exactly one JSON-RPC 2.0 request object per HTTP POST. This is an MCP client problem, not a problem with your content.",
 	"expected one JSON-RPC request object; batches are not supported": "Send one JSON-RPC 2.0 request object per HTTP POST instead of an array; this server does not accept batches.",
 	"MCP busy; retry with the same arguments and idempotency key":     "Too many MCP calls are running at once. Wait a few seconds and repeat the same call; for publish retries within 24 hours, keep the same agent key, idempotency_key, bytes and options.",

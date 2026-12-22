@@ -29,7 +29,8 @@ Each release on GitHub also lists every commit and the issues it closed.
 - The `publish-release` skill says that an existing release keeps its own
   `after_expiry`, so a new expiry date can delete its files. It also covers the
   limits of `spa`, archives shared as downloads, truncated lists, and a password
-  that changed although the update failed
+  that changed although the update failed. To check an update, compare
+  `updated_at` with its old value, not with your own clock
   ([#120](https://github.com/ArtemD/agent-fileserver/issues/120)).
 
 ## [0.15.0] - 2026-12-22

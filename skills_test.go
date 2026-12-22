@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http/httptest"
+	"os"
 	"reflect"
 	"strings"
 	"testing"
@@ -176,19 +177,42 @@ func TestPublishSkillCoversSitesAndUpdates(t *testing.T) {
 		}
 	}
 	// Each of these was once wrong or missing, and led to deleted files, a duplicate or a refused publish.
-	text := strings.Join(strings.Fields(publishSkillMarkdown), " ")
-	for _, want := range []string{
-		"existing one keeps its own choice, shown by `release_info`, when you update it or call `set_expiry`",
-		"the content was not replaced, but a new `password` may already be active",
-		"does not serve routes with a dot",
-		"pass its name as `filename` to `begin_upload`",
-		"`\"truncated\": true` (only the newest releases) or `\"incomplete\": true` does not prove",
-	} {
-		if !strings.Contains(text, want) {
-			t.Errorf("the skill does not say: %s", want)
-		}
+	reference, err := os.ReadFile("docs/MCP.md")
+	if err != nil {
+		t.Fatal(err)
 	}
-	if !strings.Contains(hintCheckReleases, "a new password may already be active") {
-		t.Error("the hint hides that a failed update can change the password")
+	for name, c := range map[string]struct {
+		text string
+		want []string
+	}{
+		"skill": {publishSkillMarkdown, []string{
+			"existing one keeps its own choice, shown by `release_info`, when you update it or call `set_expiry`",
+			"If the user only wants the link to end, pass `\"after_expiry\": \"keep\"`",
+			"do not compare it with your own clock",
+			"Missing or unchanged: the content was not replaced. A new `password` may be active all the same",
+			"refused for a single file, also with `filename`",
+			"with `index.html` at the top level: it is refused",
+			"Routes with a dot, such as `/users/j.doe`, still answer 404",
+			"pass its name as `filename` to `begin_upload`",
+			"tick **Publish as one file** in the panel",
+			"`\"truncated\": true` (only the newest releases) or `\"incomplete\": true` does not prove",
+		}},
+		"hint": {hintCheckReleases, []string{
+			"not with your own clock",
+			"missing or unchanged, the content was not replaced, but a new password may already be active",
+			"\"truncated\": true or \"incomplete\": true does not prove",
+		}},
+		"docs/MCP.md": {string(reference), []string{
+			"not with the client's clock",
+			"missing or unchanged, the content was not replaced. A new password is stored before the new content is selected",
+			"A list with `truncated` or [`incomplete`](#list_releases-result) does not prove",
+		}},
+	} {
+		text := strings.Join(strings.Fields(c.text), " ")
+		for _, want := range c.want {
+			if !strings.Contains(text, want) {
+				t.Errorf("the %s does not say: %s", name, want)
+			}
+		}
 	}
 }

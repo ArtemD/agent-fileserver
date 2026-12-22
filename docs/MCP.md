@@ -192,10 +192,11 @@ The server records the attempt only just before it activates the release. A
 publish that is refused, cancelled or fails before that record leaves the key
 free, so retry with it. After the record, a failed or interrupted publish is
 ambiguous: a retry gets 409, so inspect rather than publish another copy.
-The target of an update exists either way. If its `updated_at` is missing or not
-later than the start of the first attempt, the content was not replaced. A new
-password is stored before the new content is selected, so it may already be
-active. If `updated_at` is later, that update or another one went through, so
+The target of an update exists either way. Compare its `updated_at` with the
+value it had before the update, not with the client's clock. If it is missing or
+unchanged, the content was not replaced. A new password is stored before the new
+content is selected, so it may already be active. If `updated_at` changed, that
+update or another one went through. In that case, or if the old value is unknown,
 check the content.
 
 ### Update a release in place
@@ -877,11 +878,11 @@ Lifecycle errors. They change nothing unless the entry says otherwise:
   release. Leave it out to publish a new release.
 - `release not found` (404): no active release of your account has this token,
   because it was deleted or expired, or it belongs to another account (the two
-  are answered the same). Publish again without `token`. If `list_releases`
-  still shows your release, it has expired: call `set_expiry`, or update it with
-  `expires_in_days`.
-  If the list is [`incomplete`](#list_releases-result), ask the server owner
-  before publishing again.
+  are answered the same). First call `release_info` with the token. If it still
+  shows your release, the release has expired: call `set_expiry`, or update it
+  with `expires_in_days`. Otherwise publish again without `token`, but if
+  `list_releases` is [`incomplete`](#list_releases-result), ask the server owner
+  first.
 - `expires_in_days must be an integer from 0 to 3650` (400): on a publish,
   `begin_upload` or `set_expiry`. Use `0` for never.
 - `after_expiry must be keep or delete` (400): leave it out for the server
