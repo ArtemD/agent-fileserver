@@ -37,10 +37,14 @@ test source is a reference, not proof of behaviour.
 
 The same script compares `skills/publish-release/SKILL.md` with the exported
 tools. It refuses a tool, or an argument of a tool the skill covers, that is
-neither named in the skill nor listed with a reason in `SKILL_OMITS`; a name with
-an underscore in the skill that is no tool, argument or result field; and an
-outdated `SKILL_OMITS` entry. It compares names, not meaning, so reread the skill
-for every change to how the app works. Run
+neither named in the skill nor listed for that tool, with a reason, in
+`SKILL_OMITS`; an outdated `SKILL_OMITS` entry; and a name with an underscore in
+the skill that is no tool, argument or JSON field in the Go code. A name counts
+only as a whole code span or a JSON key in one.
+
+It compares names, not meaning. It does not notice a removed argument whose name
+the Go code still uses, or a new argument that shares its name with something the
+skill already mentions. Reread the skill for every change to how the app works. Run
 `python3 -B scripts/test_mcp_docs.py` to test drift, repeatability, prose
 preservation and malformed markers on temporary copies.
 

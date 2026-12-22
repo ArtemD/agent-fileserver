@@ -213,7 +213,8 @@ def check_message_file(path):
         return 0
     message = strip_comments(Path(path).read_text(encoding="utf-8"))
     problems, _ = message_problems(message)
-    files = git("diff", "--cached", "--name-only").split("\n")
+    # Without --no-renames, a renamed file shows only its new name.
+    files = git("diff", "--cached", "--name-only", "--no-renames").split("\n")
     problems += docs_problems(files, message) + skill_problems(files, message)
     problems += email_problems("author", ident_email("GIT_AUTHOR_IDENT"))
     problems += email_problems("committer", ident_email("GIT_COMMITTER_IDENT"))
@@ -246,6 +247,41 @@ def check_revisions(revs, verify):
     print(f"{'FAIL' if failed else 'PASS'}: {checked - failed}/{checked} commits pass"
           f" (issue link{' to a templated issue' if verify else ''}, message format, noreply emails, docs and skill in sync)")
     return 1 if failed else 0
+
+
+def sync_rules_self_test(message):
+    """The hook and the range check both apply the docs and skill rules, here to a renamed Go file."""
+    global ROOT
+    import contextlib
+    import io
+    import tempfile
+    docs, skill = "Docs: unchanged, test\n", "Skill: unchanged, test\n"
+    ident = {"NAME": "Test", "EMAIL": "1+test@users.noreply.github.com"}
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")} | {"GIT_CONFIG_GLOBAL": os.devnull}
+    env |= {f"GIT_{role}_{k}": v for role in ("AUTHOR", "COMMITTER") for k, v in ident.items()}
+    saved_env, saved_root = dict(os.environ), ROOT
+    with tempfile.TemporaryDirectory() as tmp:
+        try:
+            os.environ.clear()
+            os.environ.update(env)
+            ROOT = Path(tmp)
+            text = ROOT / "message"
+            git("init", "-q")
+            (ROOT / "visits.go").write_text("package main\n")
+            git("add", "visits.go")
+            git("commit", "-q", "-m", "Start")
+            git("mv", "visits.go", "visits_x_test.go")
+            for trailers, refused in ((docs + skill, 0), (docs, 1), (skill, 1)):
+                text.write_text(message + trailers)
+                with contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(io.StringIO()):
+                    assert check_message_file(text) == refused, ("commit-msg", trailers)
+                    git("commit", "-q", "-F", str(text))
+                    assert check_revisions(["-1"], False) == refused, ("range", trailers)
+                git("reset", "-q", "--soft", "HEAD~1")
+        finally:
+            ROOT = saved_root
+            os.environ.clear()
+            os.environ.update(saved_env)
 
 
 def gh_lookup_self_test():
@@ -349,6 +385,7 @@ def self_test():
     assert idea and issue_problems({"body": idea}, forms)
     assert "still an idea" in issue_problems({"body": change, "labels": [{"name": "idea"}]}, forms)[0]
     assert issue_problems({"body": change, "labels": [{"name": "enhancement"}]}, forms) == []
+    sync_rules_self_test(good)
     assert gh_lookup_self_test() == "Owner/name"
     print("PASS: check_commits self-test")
     return 0

@@ -7,6 +7,7 @@ from pathlib import Path
 import shutil
 import tempfile
 import unittest
+from unittest import mock
 
 import mcp_docs as docs
 
@@ -72,15 +73,25 @@ class DocumentationTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, message):
                 docs.check_skill(self.root, self.data)
 
+        def change(tool, field, remove=False):
+            self.data = copy.deepcopy(self.contract)
+            fields = next(t for t in self.data["tools"] if t["Name"] == tool)["InputSchema"]["properties"]
+            if remove:
+                del fields[field]
+            else:
+                fields[field] = {"type": "string"}
+
         docs.check_skill(self.root, self.data)
-        tools = self.data["tools"]
-        tools.append({"Name": "new_tool", "InputSchema": {"properties": {}}})
-        refused("name `new_tool`")
-        self.data = copy.deepcopy(self.contract)
-        tool = next(t for t in self.data["tools"] if t["Name"] == "publish_files")
-        tool["InputSchema"]["properties"]["comments"] = {"type": "string"}
-        refused("name `comments`")
-        for gone, message in (("set_expiry", "`set_expiry` is no tool"), ("set_favicon", "remove `set_favicon`")):
+        self.data["tools"].append({"Name": "example_tool", "InputSchema": {"properties": {}}})
+        refused("name `example_tool`")
+        # `index` and `base` appear in the skill only inside `index.html` and `<base href=...>`.
+        for tool, field in (("publish_files", "example_argument"), ("publish_files", "index"),
+                            ("publish_files", "base"), ("list_releases", "limit"), ("publish_files", "size")):
+            change(tool, field)
+            refused(rf"name `{field}` \({tool}\.{field}\)")
+        change("list_visits", "limit", remove=True)
+        refused(r"remove list_visits\.limit .*no longer exists")
+        for gone, message in (("set_expiry", "`set_expiry` is no tool"), ("set_favicon", "remove set_favicon")):
             self.data = copy.deepcopy(self.contract)
             self.data["tools"] = [t for t in self.data["tools"] if t["Name"] != gone]
             refused(message)
@@ -90,7 +101,17 @@ class DocumentationTests(unittest.TestCase):
         path.write_text(original + "\nUse `expire_in_days`.\n")
         refused("`expire_in_days` is no tool")
         path.write_text(original + "\nUse `reset_password`.\n")
-        refused("remove `reset_password`.*the skill names it")
+        refused("remove reset_password .*the skill names it")
+        path.write_text("```sh\nan odd ` in a block\n```\n" + original)
+        docs.check_skill(self.root, self.data)
+
+    def test_command_checks_the_skill(self):
+        path = self.root / docs.SKILL
+        with mock.patch.object(docs, "ROOT", self.root), mock.patch.object(docs, "export", lambda: self.data):
+            docs.main([])
+            path.write_text(path.read_text().replace("`list_visits`", "the visit list"))
+            with self.assertRaisesRegex(SystemExit, "name `list_visits`"):
+                docs.main([])
 
     def test_unsupported_schema(self):
         for schema in ({}, {"properties": {"file": {"anyOf": []}}}):

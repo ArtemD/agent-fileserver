@@ -32,18 +32,23 @@ GUIDE = {
     "set_favicon": "Admin keys: set or remove the domain's `/favicon.ico`",
 }
 SKILL = "skills/publish-release/SKILL.md"
-# Tools and arguments the skill leaves out on purpose, each with the reason. Before
-# adding one, ask what an agent that follows only the skill would get wrong.
+LABEL = "optional text without a trap; the skill says that updates keep it"
+# Tools, and arguments as "tool.argument", that the skill leaves out on purpose, each
+# with the reason. A reason holds for that one tool only. Before adding one, ask what
+# an agent that follows only the skill would get wrong.
 SKILL_OMITS = {
     "reset_password": "a variant of set_password; its description is enough",
     "remove_password": "only on request; its description warns that the release becomes public",
     "set_front_page": "domain administration, not publishing",
     "set_favicon": "domain administration, not publishing",
-    "archive_base64": "the schema explains the encoding",
-    "size": "the schema explains how to get it",
-    "sha256": "the schema explains how to get it",
-    "label": "optional text without a trap; the skill says that updates keep it",
-    "limit": "only how many visits list_visits returns",
+    "publish_archive.archive_base64": "the schema explains the encoding",
+    "begin_upload.size": "the schema explains how to get it",
+    "begin_upload.sha256": "the schema explains how to get it",
+    "begin_upload.label": LABEL,
+    "publish_archive.label": LABEL,
+    "publish_files.label": LABEL,
+    "upload_from_computer.label": LABEL,
+    "list_visits.limit": "only how many visits it returns",
 }
 
 
@@ -61,19 +66,23 @@ def export():
 
 
 def check_skill(root, data):
-    """Every tool and argument is in the skill or left out on purpose, and the skill names nothing else."""
-    code = re.findall(r"`([^`]+)`", (root / SKILL).read_text(encoding="utf-8"))
-    named = set(re.findall(r"\b[a-z][a-z0-9_]*\b", " ".join(code)))
+    """Each tool and argument is in the skill or left out on purpose; the skill has no unknown name."""
+    text = re.sub(r"^```.*?^```", "", (root / SKILL).read_text(encoding="utf-8"), flags=re.M | re.S)
+    named = set()
+    for span in re.findall(r"`([^`]+)`", text):
+        # A name counts only alone (`spa`) or as a JSON key (`"spa": true`), not inside `index.html`.
+        named.update(re.findall(r'^[a-z][a-z0-9_]*$|(?<=")[a-z][a-z0-9_]*(?=":)', span))
     tools = {t["Name"]: set(t["InputSchema"].get("properties", {})) for t in data["tools"]}
-    covered = set().union(*(fields for name, fields in tools.items() if name in named))
-    known = tools.keys() | set().union(*tools.values())
-    problems = [f"name `{name}` or add it to SKILL_OMITS in scripts/mcp_docs.py with a reason"
-                for name in sorted((tools.keys() | covered) - named - SKILL_OMITS.keys())]
-    problems += [f"`{name}` is no tool, argument or result field" for name in sorted(named)
-                 if "_" in name and name not in known | set(data["fields"]) | {"node_modules"}]
-    problems += [f"remove `{name}` from SKILL_OMITS in scripts/mcp_docs.py: "
-                 + ("the skill names it" if name in named else "it no longer exists")
-                 for name in sorted(SKILL_OMITS) if name in named or name not in known]
+    arguments = {f"{tool}.{field}": field for tool, fields in tools.items() if tool in named for field in fields}
+    wanted = {tool: tool for tool in tools} | arguments
+    problems = [f"name `{name}` ({key}) or add {key} to SKILL_OMITS in scripts/mcp_docs.py with a reason"
+                for key, name in sorted(wanted.items()) if name not in named and key not in SKILL_OMITS]
+    known = tools.keys() | set().union(*tools.values()) | set(data["fields"]) | {"node_modules"}
+    problems += [f"`{name}` is no tool, argument or JSON field of the server"
+                 for name in sorted(named) if "_" in name and name not in known]
+    problems += [f"remove {key} from SKILL_OMITS in scripts/mcp_docs.py: "
+                 + ("the skill names it" if key in wanted else "it no longer exists or its tool is not in the skill")
+                 for key in sorted(SKILL_OMITS) if key not in wanted or wanted[key] in named]
     if problems:
         raise ValueError(f"{SKILL} is out of step with the MCP tools: " + "; ".join(problems))
 
@@ -190,13 +199,17 @@ def sync(root, data, write=False):
         file.write_bytes(updated.encode())
 
 
-if __name__ == "__main__":
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--write", action="store_true", help="refresh the marked tables instead of checking")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     try:
         contract = export()
         sync(ROOT, contract, args.write)
         check_skill(ROOT, contract)
     except (ValueError, OSError, subprocess.CalledProcessError) as exc:
         raise SystemExit(str(exc))
+
+
+if __name__ == "__main__":
+    main()
