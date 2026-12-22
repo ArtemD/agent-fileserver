@@ -102,6 +102,9 @@ manifest: expired releases are deleted, each unreadable one is reported and
 kept, listing and `migrate-policies` still fail, and an unlistable `public/`
 fails the whole sweep.
 
+`hint_test.go` checks that the upload hints name every argument and that
+`publish_files` reports bad base64, cancellation and a staging failure apart.
+
 `confirm_test.go` covers human confirmation over 2026-07-28 elicitation:
 `delete_release`, `remove_password`, `publish_files` with `token` and
 `begin_upload` with `token` return `input_required` with a form naming the

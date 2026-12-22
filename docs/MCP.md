@@ -539,7 +539,9 @@ Errors about a specific file also carry `entry` (the file) and `reason` (why):
   {"error": "publisher refused artifact", "entry": ".env", "reason": "dotfiles and dotdirectories (including .env files) are forbidden", "hint": "...", "request_id": "..."}
   ```
 
-- `invalid files`: a bad item in `publish_files`; `entry` is its `path`.
+- `invalid files`: a bad item in `publish_files`; `entry` is its `path`. A
+  cancelled call answers `request cancelled or timed out` instead, and a server
+  failure while staging answers `could not stage files`; neither publishes.
 
 Lifecycle errors, none of which changes anything:
 

@@ -25,6 +25,9 @@ Each release on GitHub also lists every commit and the issues it closed.
 - One damaged release manifest no longer stops the deletion of other expired
   releases. The service log names the damaged release
   ([#85](https://github.com/ArtemD/agent-fileserver/issues/85)).
+- Error hints for `begin_upload` list `token` and `expires_in_days`, and
+  `publish_files` tells bad base64, cancellation and a server failure apart
+  ([#87](https://github.com/ArtemD/agent-fileserver/issues/87)).
 
 ## [0.10.1] - 2026-12-22
 

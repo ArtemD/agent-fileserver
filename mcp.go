@@ -676,13 +676,15 @@ func (a *apiServer) mcpPublish(ctx context.Context, parent *http.Request, name s
 		defer f.Close()
 		if err = a.mcpWriteFiles(ctx, f, args.Files); err != nil {
 			var ae *archiveError
-			if errors.As(err, &ae) {
+			switch {
+			case errors.As(err, &ae):
 				return mcpFailureDetail("invalid files", ae.entry, ae.reason)
-			}
-			if errors.Is(err, errArchiveLimit) {
+			case errors.Is(err, errArchiveLimit):
 				return mcpFailure("upload or archive limit exceeded")
+			case errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded):
+				return mcpFailure("request cancelled or timed out")
 			}
-			return mcpFailureDetail("invalid files", "", "content_base64 is not valid standard padded base64")
+			return mcpFailure("could not stage files")
 		}
 		if _, err = f.Seek(0, io.SeekStart); err != nil {
 			return mcpFailure("could not read staged files")
@@ -767,11 +769,14 @@ func (a *apiServer) mcpWriteFiles(ctx context.Context, f *os.File, files []mcpFi
 		if err := tw.WriteHeader(&tar.Header{Name: name, Mode: 0600, Size: size, Typeflag: tar.TypeReg}); err != nil {
 			return err
 		}
-		if _, err := io.Copy(tw, &archiveBudgetReader{r: source, left: size, ctx: ctx}); err != nil {
-			var corrupt base64.CorruptInputError
-			if errors.As(err, &corrupt) {
-				return unsafeEntry(n, "content_base64 is not valid standard base64")
-			}
+		copied, err := io.Copy(tw, &archiveBudgetReader{r: source, left: size, ctx: ctx})
+		// Only the base64 decoder can end early or short: on a partial group, or
+		// on padding before more data.
+		var corrupt base64.CorruptInputError
+		if errors.As(err, &corrupt) || errors.Is(err, io.ErrUnexpectedEOF) || err == nil && copied != size {
+			return unsafeEntry(n, "content_base64 is not valid standard base64")
+		}
+		if err != nil {
 			return err
 		}
 	}
