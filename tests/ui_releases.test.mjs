@@ -146,6 +146,60 @@ await run("ui_releases", {
     await finish(panel);
   },
 
+  "an incomplete list is said so, also when nothing is listed": async () => {
+    const panel = await open(listResult(sample()));
+    assert.equal(await panel.frame.locator("#incomplete").isVisible(), false);
+    await panel.toolResult(listResult(sample(), { incomplete: true }));
+    await panel.frame.locator("#incomplete").waitFor();
+    assert.match(await panel.frame.textContent("#incomplete"), /may be missing.*ask the server owner/i);
+    assert.match(await head(panel), /^5 releases listed · /);
+    await panel.toolResult(listResult([], { incomplete: true }));
+    await panel.frame.getByText("No readable releases to show.").waitFor();
+    assert.equal(await panel.frame.locator("#incomplete").isVisible(), true);
+    assert.doesNotMatch(await panel.frame.textContent("#main"), /No releases yet/);
+    await panel.toolResult(listResult([]));
+    await panel.frame.getByText("No releases yet.").waitFor();
+    assert.equal(await panel.frame.locator("#incomplete").isVisible(), false);
+    await finish(panel);
+  },
+
+  "unknown access is never shown as public and offers only delete": async () => {
+    const unknown = view(2, { label: "Damaged", access: "unknown", expires_at: iso(3) });
+    delete unknown.protected;
+    const panel = await open(listResult([view(1, { label: "Open one" }), unknown]));
+    const row = rowFor(panel, tok(2));
+    assert.match(await row.textContent(), /Access unknown/);
+    assert.match(await row.textContent(), /Visitors cannot open it/);
+    assert.doesNotMatch(await row.textContent(), /Public|Password|link withheld/);
+    assert.deepEqual(await row.locator("button").allTextContents(), ["Delete"]);
+    assert.match(await rowFor(panel, tok(1)).textContent(), /Public/);
+    await finish(panel);
+  },
+
+  "incomplete and unknown access fit a phone, and delete works by touch": async () => {
+    for (const phone of PHONES) {
+      const unknown = view(1, { label: "quarterly-report-final-version-without-any-spaces-at-all", access: "unknown", expires_at: iso(3) });
+      delete unknown.protected;
+      const panel = await openPanel("releases.html", { phone, onCall: () => textResult({ ok: true }) });
+      opened.push(panel);
+      await panel.toolResult(listResult([unknown, view(2)], { incomplete: true, truncated: true }));
+      await panel.frame.waitForSelector("#rows tr");
+      await expectPhoneFit(panel, "incomplete list with unknown access");
+      const row = rowFor(panel, tok(1));
+      await row.getByRole("button", { name: "Delete" }).tap();
+      const confirm = row.getByRole("button", { name: "Confirm delete" });
+      await confirm.waitFor();
+      await expectPhoneFit(panel, "delete confirmation for unknown access");
+      await armed(panel);
+      await confirm.press("Enter");
+      await row.waitFor({ state: "detached" });
+      await panel.toolResult(listResult([], { incomplete: true }));
+      await panel.frame.getByText("No readable releases to show.").waitFor();
+      await expectPhoneFit(panel, "incomplete list with nothing listed");
+      await finish(panel);
+    }
+  },
+
   "truncated note": async () => {
     const panel = await open(listResult(sample(), { truncated: true }));
     assert.equal((await panel.frame.textContent("#trunc")).trim(), "Showing the newest 1,000");

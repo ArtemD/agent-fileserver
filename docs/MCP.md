@@ -177,7 +177,10 @@ On a lost response, retry within **24 hours** of the first attempt using the
 **same agent key, idempotency key, bytes and metadata** (including `token` and
 `expires_in_days`). Changed payloads conflict. After 24 hours or with another
 agent key, even in the same account, a retry can create a duplicate. Inspect
-`list_releases` and, if needed, `release_info` first.
+`list_releases` and, if needed, `release_info` first. A list with
+[`incomplete`](#list_releases-result) does not prove that a release is absent: if
+`release_info` with its token does not show it either, ask the server owner
+before publishing again.
 The server records the attempt only just before it activates the release. A
 publish that is refused, cancelled or fails before that record leaves the key
 free, so retry with it. After the record, a failed or interrupted publish is
@@ -279,8 +282,9 @@ Enforcement:
   to the service log as an `expire` audit line.
 - A release whose manifest cannot be read is never swept. It gets an `expire`
   line with status 500 and `unreadable manifest` on every sweep, and the other
-  expired releases are still deleted. `list_releases` keeps failing until the
-  server owner repairs it.
+  expired releases are still deleted. `list_releases` lists the other releases
+  and says [`incomplete`](#list_releases-result) until the server owner repairs
+  or removes it.
 - A `set_expiry` or an update that arrives first wins: the sweeper re-checks
   under the publisher lock before it deletes.
 - Releases published before expiry existed have no `expires_at` and never
@@ -430,7 +434,7 @@ keys and open the dashboard from the tool call.
 | Resource | Shown for | Content |
 |---|---|---|
 | `ui://agent-fileserver/release.html` | `publish_files`, `publish_archive`, `release_info`, `set_expiry`, `set_password`, `remove_password` | Release card: link with copy and open, access, size, dates, and expiry with *Keep 30 days*, *1 year* and *forever* buttons that call `set_expiry`. A button shows only if it would make the shown expiry later |
-| `ui://agent-fileserver/releases.html` | `list_releases` | Dashboard: totals, filter, sort by newest, largest or expiring; per row open, copy, keep forever (`set_expiry` with 0) and delete (`delete_release`, after a confirming second press); below 700px wide each row is a stacked card |
+| `ui://agent-fileserver/releases.html` | `list_releases` | Dashboard: totals, filter, sort by newest, largest or expiring; per row open, copy, keep forever (`set_expiry` with 0) and delete (`delete_release`, after a confirming second press); below 700px wide each row is a stacked card. It says when the list is incomplete, and a release with unknown access offers only delete |
 | `ui://agent-fileserver/upload.html` | `upload_from_computer` | Upload panel: the user drops or picks a file, the panel hashes it with SHA-256, calls `begin_upload` with the tool's options, sends the bytes with `PUT /_upload` and a progress bar, shows the release and tells the agent the URL. With `token` it says it replaces the content and whether access changes |
 
 The resources carry `_meta.ui` with `prefersBorder` and the `clipboardWrite`
@@ -627,6 +631,8 @@ Lifecycle errors, none of which changes anything:
   because it was deleted or expired, or it belongs to another account (the two
   are answered the same). Publish again without `token`. If `list_releases`
   still shows your release, it has expired: update it with `expires_in_days`.
+  If the list is [`incomplete`](#list_releases-result), ask the server owner
+  before publishing again.
 - `expires_in_days must be an integer from 0 to 3650` (400): on a publish,
   `begin_upload` or `set_expiry`. Use `0` for never.
 - `invalid set_expiry arguments`: `set_expiry` takes exactly `token` and
@@ -684,6 +690,23 @@ their published bytes (not counting the server's compressed copies),
 `expiring_within_7_days` counts those whose `expires_at` falls within 7 days,
 including any already expired and not yet swept. Before this shape the tool
 returned a bare array; clients must read `.releases`.
+
+`incomplete` is `true` when the manifest of at least one release on the server
+cannot be read or validated, and is otherwise absent. Such a release is left out
+of `releases` and of every total. Nobody knows which account it belongs to, so
+every account sees the marker, and it carries no token, account, count or
+reason. A missing release may therefore only be damaged. `release_info` and the
+other release tools answer `release not found` for a damaged manifest, so they
+can confirm that a release exists but not that it is gone: ask the server owner
+before publishing it again. The call still fails with `could not list releases`
+if the server cannot lock or read its release directory.
+
+A release whose access policy cannot be read is listed with
+`"access": "unknown"` and without `protected` or `username`. It is not public:
+visitors are refused. `release_info` answers `could not read release policy` for
+it. `delete_release` works. `set_password` or `reset_password` writes a new
+policy, unless something other than a file, such as a link or a directory, is in
+its place.
 
 ### server_info disk
 

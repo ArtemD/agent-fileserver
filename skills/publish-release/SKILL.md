@@ -37,7 +37,9 @@ Retry within 24 hours of the first attempt using the same agent key,
 `idempotency_key`, file bytes, and publish options. After 24 hours or with
 another agent key, even in the same account, a retry can create a duplicate.
 Check `list_releases` and, if needed, `release_info` first. Do the same if
-the outcome is unclear. For a ticket upload, call `begin_upload`
+the outcome is unclear. A list marked `"incomplete": true` does not prove
+that a release is absent: if `release_info` with its token does not show it,
+ask the server owner before publishing again. For a ticket upload, call `begin_upload`
 again for a fresh ticket using those same inputs. In the upload panel, use
 **Try again** to keep the original file and settings.
 

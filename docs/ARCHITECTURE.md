@@ -166,7 +166,17 @@ re-checks the expiry before it deletes, so a `set_expiry` or update that raced
 it wins. Each deletion writes one `expire` audit line (token and status, no
 agent, no content). A manifest it cannot read gets one such line per sweep,
 with the token and a fixed `unreadable manifest` text; the release is left in
-place and the sweep goes on. Listing and `migrate-policies` stay strict.
+place and the sweep goes on. `migrate-policies` stays strict.
+
+`list_releases` also goes past such a manifest, so one damaged record does not
+hide every account's releases, and adds `"incomplete": true`. The marker is
+installation-wide because the owner of an unreadable manifest is unknown; it
+reveals no token, account, path, count or reason. A readable release with an
+unreadable access policy is listed as `"access": "unknown"`, never as public,
+and visitors stay refused. These fields are part of the listing response only,
+never of an idempotency record. A listing logs each damaged record it meets
+once per service run (`operation` `list`, status 500, the token and a fixed
+text), so a client that lists often cannot flood the log.
 Manifests without `expires_at` never expire, so an upgrade
 deletes nothing. Automatic deletion is as permanent as `delete_release`.
 

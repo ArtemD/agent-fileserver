@@ -18,6 +18,20 @@ import (
 	"testing"
 )
 
+// list is every stored release; it fails on a damaged one.
+func (s *store) list() ([]manifest, error) {
+	unlock, err := s.lock()
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
+	releases, unreadable, err := s.scanLocked()
+	if err == nil && len(unreadable) > 0 {
+		err = fmt.Errorf("%d unreadable manifests", len(unreadable))
+	}
+	return releases, err
+}
+
 func testStore(t *testing.T) *store {
 	t.Helper()
 	root := t.TempDir()

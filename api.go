@@ -54,6 +54,16 @@ type releaseView struct {
 	// on when the release is deleted and how to change that.
 	Notice string `json:"notice,omitempty"`
 }
+
+// listedRelease is a release in list_releases only. It is never stored: an
+// idempotency record holds a releaseView.
+type listedRelease struct {
+	releaseView
+	// Protected shadows the embedded field: absent when access is unknown.
+	Protected *bool `json:"protected,omitempty"`
+	// Access is "unknown" when the access policy cannot be read.
+	Access string `json:"access,omitempty"`
+}
 type apiRate struct {
 	count           int
 	since, timeUsed time.Time
@@ -79,6 +89,8 @@ type apiServer struct {
 	persistReplay func(string, apiReplay) (bool, error)
 	// keyActive is tokens.Active; tests replace it to revoke between checks.
 	keyActive func(id string, now time.Time) bool
+	// reported holds the damaged records a listing has already logged.
+	reported sync.Map
 }
 type apiReplay struct {
 	Created      time.Time   `json:"created"`
@@ -535,44 +547,7 @@ func (a *apiServer) ServeHTTP(out http.ResponseWriter, r *http.Request) {
 		switch r.Method {
 		case "GET":
 			operation = "list"
-			all, e := a.s.list()
-			if e != nil {
-				apiError(w, 500, id, "could not list releases")
-				return
-			}
-			// A key lists, counts and totals only its own account's releases.
-			ms := make([]manifest, 0, len(all))
-			for _, m := range all {
-				if m.account() == identity.Account {
-					ms = append(ms, m)
-				}
-			}
-			// Totals cover every active release of the account; the views are bounded for JSON
-			// serialization and MCP capture size: newest first, so the newest.
-			var total int64
-			expiring := 0
-			soon := time.Now().Add(7 * 24 * time.Hour)
-			for _, m := range ms {
-				total += m.Bytes
-				if m.ExpiresAt != nil && m.ExpiresAt.Before(soon) {
-					expiring++
-				}
-			}
-			count := len(ms)
-			if len(ms) > mcpListMax {
-				ms = ms[:mcpListMax]
-			}
-			views := make([]releaseView, 0, len(ms))
-			for _, m := range ms {
-				v, e := a.view(m)
-				if e != nil {
-					apiError(w, 500, id, "could not read release policy")
-					return
-				}
-				views = append(views, v)
-			}
-			apiJSON(w, 200, map[string]any{"releases": views, "count": count, "total_bytes": total,
-				"truncated": count > len(views), "expiring_within_7_days": expiring})
+			a.list(w, id, identity.Account)
 		case "POST":
 			operation = "publish"
 			a.upload(w, r, id, identity)
@@ -798,6 +773,77 @@ func canonicalPath(r *http.Request) bool {
 func methodError(w http.ResponseWriter, id, allow string) {
 	w.Header().Set("Allow", allow)
 	apiError(w, 405, id, "method not allowed")
+}
+
+// list answers with the account's releases that can be read. The policies are
+// read under the same lock as the manifests, so a release deleted meanwhile is
+// not taken for a damaged one.
+func (a *apiServer) list(w http.ResponseWriter, id, account string) {
+	unlock, err := a.s.lock()
+	if err != nil {
+		apiError(w, 500, id, "could not list releases")
+		return
+	}
+	defer unlock()
+	all, unreadable, err := a.s.scanLocked()
+	if err != nil {
+		apiError(w, 500, id, "could not list releases")
+		return
+	}
+	// A key lists, counts and totals only its own account's releases.
+	ms := make([]manifest, 0, len(all))
+	for _, m := range all {
+		if m.account() == account {
+			ms = append(ms, m)
+		}
+	}
+	// Totals cover every active release of the account; the views are bounded for JSON
+	// serialization and MCP capture size: newest first, so the newest.
+	var total int64
+	expiring := 0
+	soon := time.Now().Add(7 * 24 * time.Hour)
+	for _, m := range ms {
+		total += m.Bytes
+		if m.ExpiresAt != nil && m.ExpiresAt.Before(soon) {
+			expiring++
+		}
+	}
+	count := len(ms)
+	if len(ms) > mcpListMax {
+		ms = ms[:mcpListMax]
+	}
+	views := make([]listedRelease, 0, len(ms))
+	for _, m := range ms {
+		v, e := a.view(m)
+		item := listedRelease{releaseView: v}
+		if e != nil {
+			item.Access = "unknown"
+			a.reportOnce(m.Token, "unreadable access policy")
+		} else {
+			item.Protected = &v.Protected
+		}
+		views = append(views, item)
+	}
+	out := map[string]any{"releases": views, "count": count, "total_bytes": total,
+		"truncated": count > len(views), "expiring_within_7_days": expiring}
+	// Nobody knows whose a damaged manifest is, so every account is told that
+	// its list may lack a release, and nothing else.
+	if len(unreadable) > 0 {
+		out["incomplete"] = true
+		for _, token := range unreadable {
+			a.reportOnce(token, "unreadable manifest")
+		}
+	}
+	apiJSON(w, 200, out)
+}
+
+// reportOnce logs a damaged record the first time a listing meets it, so that
+// repeated calls (a client can make many) do not flood the log. The sweeper
+// still repeats unreadable manifests at its own pace.
+func (a *apiServer) reportOnce(token, problem string) {
+	if _, seen := a.reported.LoadOrStore(token+problem, true); !seen {
+		auditLine("list", 500, "", token, problem)
+	}
 }
 func (a *apiServer) view(m manifest) (releaseView, error) {
 	p, e := a.s.policy(m.Token)

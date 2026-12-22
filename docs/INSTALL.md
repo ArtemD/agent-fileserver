@@ -200,9 +200,8 @@ docker compose logs api | grep '"operation":"expire"'
 
 The line has `operation` `expire`, `status` 200 (or 500 when a deletion failed
 and will be retried), the `release` token and a `request_id`. A 500 line with
-`"error":"unreadable manifest"` names a release the sweeper skips: repair or
-restore its file in `data/manifests/`. Changing the
-setting affects only releases published afterwards; run
+`"error":"unreadable manifest"` names a release the sweeper skips; see
+[Damaged records](#damaged-records). Changing the setting affects only releases published afterwards; run
 `docker compose up -d --wait` to apply it.
 
 ## Logs and status
@@ -322,6 +321,11 @@ publishing clients what changes.
 - **Updates of expired releases.** They answer `release not found` unless the
   update gives `expires_in_days` (`0` = never). Clients that update releases past
   their expiry must pass it.
+
+- **Incomplete lists.** `list_releases` may say `"incomplete": true`, or show
+  `"access": "unknown"` without `protected`. Clients must not publish a release
+  again only because such a list lacks it, or treat a missing `protected` as
+  public. See [Damaged records](#damaged-records).
 
 To roll back, check out the previous tag and rebuild as usual. An older version
 serves stored `.env` names again: first repeat the `find` command and delete,
@@ -544,6 +548,61 @@ public.
 To move an existing installation, copy the data directory with ownership
 preserved (`sudo rsync -a`) or re-own it to UID 10001 afterwards. To set up
 another person, install fresh and create independent keys instead of copying.
+
+## Damaged records
+
+`list_releases` says `"incomplete": true` when the server cannot read a release's
+manifest, and `"access": "unknown"` when it cannot read its access policy. The log
+names the release:
+
+```sh
+docker compose logs api | grep -E 'unreadable (manifest|access policy)'
+```
+
+`release` is the token, which is part of the link: keep it private. A policy is
+logged once per service start, when its account lists its releases.
+
+**Access policy.** Ask an agent of that account to set a new password. This writes
+a new policy; remove the password afterwards if the release should be public.
+**Never** run `migrate-policies` for this: it makes a release without a policy
+public. An old policy from a backup may also be public or hold an old password.
+
+**Manifest.** First make a [backup](#backups-and-restore) under a new file name.
+Then take the one file from an older backup:
+
+```sh
+DATA=./data   # your FSERVER_DATA_DIR
+T=TOKEN       # the 22 characters from the log
+OLD=$(mktemp)
+sudo tar -xzOf ../OLDER-BACKUP.tgz "$(basename "$DATA")/manifests/$T.json" > "$OLD"
+cat "$OLD"
+```
+
+If `expires_at` is in the past, the service deletes the release for good soon
+after the next step: change it in `$OLD` first (`null` = never). Then:
+
+```sh
+docker compose stop api
+mkdir -m 700 "../damaged-$T"
+sudo mv "$DATA/manifests/$T.json" "../damaged-$T/"   # fails if it is missing: go on
+sudo install -o 10001 -g 10001 -m 600 "$OLD" "$DATA/manifests/$T.json"
+docker compose start api
+```
+
+If the content was updated after that backup, the old manifest does not fit it and
+the list stays incomplete. Without a usable backup, take the release out of
+service. This keeps a copy:
+
+```sh
+docker compose stop api
+mkdir -p -m 700 "../damaged-$T"
+[ "${#T}" -eq 22 ] && sudo mv "$DATA/public/$T" "../damaged-$T/content"
+sudo mv "$DATA/manifests/$T.json" "../damaged-$T/manifest.json"   # may be missing
+sudo mv "$DATA/policies/$T.json" "../damaged-$T/policy.json"      # may be missing
+docker compose start api
+```
+
+Afterwards list the releases again: `incomplete` is gone.
 
 ## Remove
 

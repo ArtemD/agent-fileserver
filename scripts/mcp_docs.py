@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 # Human-written summaries in task order, not fragments of the long SDK instructions.
 GUIDE = {
     "server_info": "Check identity, limits, default expiry and free disk space",
-    "list_releases": "List recent releases with totals and expiry",
+    "list_releases": "List recent releases with totals and expiry; says when the list is incomplete",
     "release_info": "Inspect one release",
     "publish_files": "Publish a few UTF-8 or base64 files",
     "publish_archive": "Unpack a base64 ZIP, tar or tar.gz on the server",

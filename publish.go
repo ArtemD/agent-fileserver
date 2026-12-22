@@ -982,11 +982,15 @@ func (s *store) activeManifest(token string) (manifest, error) {
 		return m, fmt.Errorf("release %s is not a real directory", token)
 	}
 	p := filepath.Join(s.manifests, token+".json")
-	f, err := os.OpenFile(p, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+	// O_NONBLOCK: a FIFO in place of a manifest must not hang while locked.
+	f, err := os.OpenFile(p, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return m, err
 	}
 	defer f.Close()
+	if st, err = f.Stat(); err != nil || !st.Mode().IsRegular() {
+		return m, fmt.Errorf("manifest of %s is not a regular file", token)
+	}
 	if err = json.NewDecoder(f).Decode(&m); err != nil {
 		return m, err
 	}
@@ -1015,45 +1019,11 @@ func (s *store) info(token string) (manifest, error) {
 	defer unlock()
 	return s.activeManifest(token)
 }
-func (s *store) list() ([]manifest, error) {
-	unlock, err := s.lock()
-	if err != nil {
-		return nil, err
-	}
-	defer unlock()
-	entries, err := os.ReadDir(s.public)
-	if err != nil {
-		return nil, err
-	}
-	result := []manifest{}
-	for _, entry := range entries {
-		if !validToken(entry.Name()) || !entry.IsDir() {
-			continue
-		}
-		m, e := s.activeManifest(entry.Name())
-		if e != nil {
-			return nil, e
-		}
-		result = append(result, m)
-	}
-	sort.Slice(result, func(i, j int) bool {
-		if result[i].CreatedAt.Equal(result[j].CreatedAt) {
-			return result[i].Token < result[j].Token
-		}
-		return result[i].CreatedAt.After(result[j].CreatedAt)
-	})
-	return result, nil
-}
 
-// expiredReleases is the sweeper's enumeration, under one lock. Unlike list it
-// goes past a release whose manifest cannot be read and returns its token, so
-// one damaged manifest does not keep every other expired release on disk.
-func (s *store) expiredReleases(now time.Time) (expired, unreadable []string, _ error) {
-	unlock, err := s.lock()
-	if err != nil {
-		return nil, nil, err
-	}
-	defer unlock()
+// scanLocked reads every active release, newest first. It goes past a release
+// whose manifest cannot be read and returns its token, so one damaged manifest
+// hides only its own release. The caller holds the publisher lock.
+func (s *store) scanLocked() (releases []manifest, unreadable []string, _ error) {
 	entries, err := os.ReadDir(s.public)
 	if err != nil {
 		return nil, nil, err
@@ -1064,7 +1034,32 @@ func (s *store) expiredReleases(now time.Time) (expired, unreadable []string, _ 
 		}
 		if m, e := s.activeManifest(entry.Name()); e != nil {
 			unreadable = append(unreadable, entry.Name())
-		} else if m.expired(now) {
+		} else {
+			releases = append(releases, m)
+		}
+	}
+	sort.Slice(releases, func(i, j int) bool {
+		if releases[i].CreatedAt.Equal(releases[j].CreatedAt) {
+			return releases[i].Token < releases[j].Token
+		}
+		return releases[i].CreatedAt.After(releases[j].CreatedAt)
+	})
+	return releases, unreadable, nil
+}
+
+// expiredReleases is the sweeper's enumeration, under one lock.
+func (s *store) expiredReleases(now time.Time) (expired, unreadable []string, _ error) {
+	unlock, err := s.lock()
+	if err != nil {
+		return nil, nil, err
+	}
+	defer unlock()
+	releases, unreadable, err := s.scanLocked()
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, m := range releases {
+		if m.expired(now) {
 			expired = append(expired, m.Token)
 		}
 	}
