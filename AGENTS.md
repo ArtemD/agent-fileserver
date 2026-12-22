@@ -82,7 +82,7 @@ an already running disposable test stack. Never set that flag on an install host
 | `tests/geoip_fixture.py` | Write the synthetic country database, or check that the committed one is current |
 | `publish.go`, `archive*.go`, `security.go` | Publisher (new release and in-place update), archive extraction, keys and their levels, policies |
 | `domain.go` | Domain settings: front page and favicon, their validation, private storage, write and public answers |
-| `confirm.go` | Human confirmation of deletes, password removal, updates in place and (mandatory) domain settings (MCP 2026-07-28 elicitation, signed `requestState`) |
+| `confirm.go` | Human confirmation of deletes, password removal, updates in place, `set_expiry` choosing deletion and (mandatory) domain settings (MCP 2026-07-28 elicitation, signed `requestState`) |
 | `errors.go` | Error responses: stable error strings plus a next-step `hint` for every one |
 | `skills.go`, `skills/publish-release/SKILL.md` | Optional publishing workflow served as a static Markdown resource over MCP Skills |
 | `ui.go` | MCP Apps: embeds `ui/`, links tools to panels with `_meta.ui`, registers the `ui://agent-fileserver/*` resources |

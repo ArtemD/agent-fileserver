@@ -80,14 +80,16 @@ type releaseConfirmation [sha256.Size]byte
 
 // confirmationSnapshot and check run with the store lock held. Use the bytes
 // even if they fail to parse, and distinguish an absent policy from one that
-// cannot be read safely. All three states can be used for deletion.
+// cannot be read safely. All three states can be used for deletion. Expired is
+// part of it because an approval may reopen a link only if the prompt said so.
 func (s *store) confirmationSnapshot(m manifest) (releaseConfirmation, error) {
 	policy, err := s.policyBytes(m.Token)
 	snapshot := struct {
 		Release     manifest
 		PolicyState string
 		PolicyBytes [sha256.Size]byte
-	}{Release: m}
+		Expired     bool
+	}{Release: m, Expired: m.expired(time.Now())}
 	switch {
 	case err == nil:
 		snapshot.PolicyState = "present"
@@ -251,6 +253,9 @@ func (a *apiServer) confirmPrompt(t confirmTarget, v manifest) (message, checkbo
 		after = *o.AfterExpiry
 	}
 	if days := o.ExpiresInDays; days != nil {
+		if v.expired(time.Now()) {
+			message += " It has expired, so its link works again."
+		}
 		switch {
 		case *days == 0:
 			message += " It will never expire."
@@ -267,9 +272,14 @@ func (a *apiServer) confirmPrompt(t confirmTarget, v manifest) (message, checkbo
 		message += fmt.Sprintf(" The release, new content included, will be deleted permanently at %s.",
 			v.ExpiresAt.UTC().Format("2006-01-02 15:04 UTC"))
 	case o.AfterExpiry != nil && (o.ExpiresInDays == nil || *o.ExpiresInDays == 0):
-		if after == afterExpiryDelete {
+		switch {
+		case o.ExpiresInDays != nil && after == afterExpiryDelete:
+			message += " If an expiry date is set later, it will be deleted permanently on that date."
+		case o.ExpiresInDays != nil:
+			message += " If an expiry date is set later, it will be kept after that date."
+		case after == afterExpiryDelete:
 			message += " It will be deleted permanently when it expires."
-		} else {
+		default:
 			message += " It will be kept when it expires."
 		}
 	}

@@ -212,9 +212,12 @@
     if (mode === "largest") {
       list.sort(function (a, b) { return (b.r.bytes || 0) - (a.r.bytes || 0); });
     } else if (mode === "expiring") {
+      // Next to expire first, then expired (latest first), then never.
+      var rank = function (e) { return f.isExpired(e.r) ? 1 : e.exp === Infinity ? 2 : 0; };
       list.sort(function (a, b) {
-        if (a.exp === b.exp) { return 0; }
-        return a.exp < b.exp ? -1 : 1;   // Infinity (never) sorts last
+        var x = rank(a), y = rank(b);
+        if (x !== y) { return x - y; }
+        return x === 0 ? a.exp - b.exp : x === 1 ? b.exp - a.exp : 0;
       });
     } else {
       list.sort(function (a, b) { return b.ts - a.ts; });

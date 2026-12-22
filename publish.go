@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
@@ -105,8 +106,9 @@ func (m manifest) expired(now time.Time) bool {
 type store struct {
 	root, public, staging, manifests, trash, policies, baseURL string
 	syncDir                                                    func(string) error // replaced in tests
-	// expiryUnsynced: see syncManifests; guarded by the store lock.
-	expiryUnsynced bool
+	// expiryUnsynced: see syncManifests. The store lock orders its writers, but
+	// that is a file lock, which Go does not count as synchronisation.
+	expiryUnsynced atomic.Bool
 }
 
 func newStore(root, base string) (*store, error) {
@@ -696,9 +698,19 @@ func (s *store) replaceLocked(ctx context.Context, r *stagedRelease, o releaseOp
 	if o.Label != "" {
 		m.Label = o.Label
 	}
-	// Keeping the expiry of an expired release would publish to a dead link.
-	if o.KeepExpiry && old.expired(time.Now()) {
-		return old, fmt.Errorf("release %s %w", old.Token, errNotActive)
+	now := time.Now().UTC()
+	revived := old.expired(now)
+	if revived {
+		// Keeping the expiry of an expired release would publish to a dead link.
+		if o.KeepExpiry {
+			return old, fmt.Errorf("release %s %w", old.Token, errNotActive)
+		}
+		// Reviving a link needs known access; refuse before anything changes.
+		if o.Policy == nil {
+			if _, err = s.policy(old.Token); err != nil {
+				return old, errors.Join(errPolicyUnreadable, err)
+			}
+		}
 	}
 	if !o.KeepExpiry {
 		m.ExpiresAt = o.ExpiresAt
@@ -707,7 +719,6 @@ func (s *store) replaceLocked(ctx context.Context, r *stagedRelease, o releaseOp
 	if o.AfterExpiry != nil {
 		m.AfterExpiry = storedAfterExpiry(*o.AfterExpiry)
 	}
-	now := time.Now().UTC()
 	m.UpdatedAt = &now
 	m.Revision, err = newToken()
 	if err != nil {
@@ -766,13 +777,13 @@ func (s *store) replaceLocked(ctx context.Context, r *stagedRelease, o releaseOp
 	committed = true
 	// Until the selection is durable, a power loss can bring the old manifest
 	// back, so keep the bytes it names. They are private and only cost space.
-	// If this update moved or cancelled a scheduled deletion, a power loss would
-	// also bring that back, and the startup sweep would delete the release: then
-	// a failure is reported.
-	rescued := old.ExpiresAt != nil && old.afterExpiry() == afterExpiryDelete &&
+	// If this update reopened an expired link, a power loss would also close it
+	// again. If it moved or cancelled a scheduled deletion, the startup sweep would
+	// even delete the release. In both cases a failure is reported.
+	rescued := revived || old.ExpiresAt != nil && old.afterExpiry() == afterExpiryDelete &&
 		(!o.KeepExpiry || m.afterExpiry() != afterExpiryDelete)
 	if err = s.syncManifests(rescued); err != nil {
-		if s.expiryUnsynced {
+		if s.expiryUnsynced.Load() {
 			return m, err
 		}
 		return m, nil
@@ -836,7 +847,7 @@ func (s *store) setExpiryConfirmed(token string, at *time.Time, choice *string, 
 // bring the old deletion date back. The caller holds the store lock.
 func (s *store) syncManifests(expiryChanged bool) error {
 	err := s.syncDir(s.manifests)
-	s.expiryUnsynced = err != nil && (expiryChanged || s.expiryUnsynced)
+	s.expiryUnsynced.Store(err != nil && (expiryChanged || s.expiryUnsynced.Load()))
 	return err
 }
 

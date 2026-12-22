@@ -1372,6 +1372,8 @@ func (a *apiServer) publishSpool(ctx context.Context, w http.ResponseWriter, id 
 			apiError(w, 500, id, "could not persist publish intent")
 		case errors.Is(e, errNotActive):
 			apiError(w, 404, id, "release not found")
+		case errors.Is(e, errPolicyUnreadable):
+			apiError(w, 500, id, "could not read release policy")
 		case errors.Is(e, context.Canceled) || errors.Is(e, context.DeadlineExceeded):
 			apiError(w, 408, id, "request cancelled or timed out")
 		default:

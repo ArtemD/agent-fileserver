@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -611,6 +612,100 @@ func TestUpdateRescueNeedsDurableManifest(t *testing.T) {
 	mcpView(t, f, "publish_files", fileArgs("a.txt", "newest", plain))
 	broken = true
 	mcpView(t, f, "publish_files", fileArgs("a.txt", "ordinary", plain))
+}
+
+// The same holds for an update that reopens a kept link: a power loss could
+// close it again. Its content is not at risk.
+func TestUpdateRevivalNeedsDurableManifest(t *testing.T) {
+	f := defaultAPI(t, "")
+	v := publishText(t, f, nil)
+	expire(t, f, v.Token)
+	broken := true
+	f.a.s.syncDir = func(p string) error {
+		if broken && p == f.a.s.manifests {
+			return errors.New("disk failure")
+		}
+		return syncDir(p)
+	}
+	args := map[string]any{"token": v.Token, "expires_in_days": 30}
+	if e := mcpRefused(t, f, "publish_files", fileArgs("a.txt", "new", args)); !strings.HasPrefix(e.Error, "publish failed; list your uploads") {
+		t.Fatal(e)
+	}
+	broken = false
+	if got, raw := mcpView(t, f, "publish_files", fileArgs("a.txt", "newer", args)); got.Expired || got.Token != v.Token {
+		t.Fatal(raw)
+	}
+}
+
+// An update may not reopen a link whose access is unknown, and says so before
+// it records an attempt. A new password makes the access known again.
+func TestUpdateOfExpiredReleaseNeedsReadablePolicy(t *testing.T) {
+	for name, damage := range map[string]func(string) error{
+		"damaged": func(p string) error { return os.WriteFile(p, []byte("{"), 0600) },
+		"missing": os.Remove,
+	} {
+		f := defaultAPI(t, "")
+		v := publishText(t, f, nil)
+		expire(t, f, v.Token)
+		if err := damage(filepath.Join(f.a.s.policies, v.Token+".json")); err != nil {
+			t.Fatal(err)
+		}
+		before := readText(t, manifestFile(f, v.Token))
+		args := fileArgs("a.txt", "new", map[string]any{"token": v.Token, "expires_in_days": 30, "idempotency_key": "revive-" + name + "-0001"})
+		// Twice: the key stays usable because nothing was recorded.
+		for range 2 {
+			if e := mcpRefused(t, f, "publish_files", args); e.Error != "could not read release policy" || e.Hint == "" {
+				t.Fatal(name, e)
+			}
+		}
+		if after := readText(t, manifestFile(f, v.Token)); after != before {
+			t.Fatalf("%s: manifest changed: %s", name, after)
+		}
+		args["password"] = "visitor-password"
+		if got, raw := mcpView(t, f, "publish_files", args); got.Expired || !got.Protected {
+			t.Fatal(name, raw)
+		}
+	}
+}
+
+// Changes of different releases share the durability flag; run with -race.
+func TestSetExpiryConcurrently(t *testing.T) {
+	f := defaultAPI(t, "")
+	at := time.Now().Add(time.Hour)
+	var wg sync.WaitGroup
+	for range 4 {
+		v := publishText(t, f, nil)
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for range 5 {
+				if _, err := f.a.s.setExpiry(v.Token, &at); err != nil {
+					t.Error(err)
+				}
+			}
+		}()
+	}
+	wg.Wait()
+}
+
+// An approval given for a live link does not reopen it once it has expired.
+func TestConfirmationEndsWhenTheReleaseExpires(t *testing.T) {
+	f := defaultAPI(t, "")
+	v := publishText(t, f, nil)
+	soon := time.Now().Add(300 * time.Millisecond)
+	m, err := f.a.s.setExpiry(v.Token, &soon)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, snapshot, failure := f.a.s.confirmationTarget(v.Token, defaultAccount)
+	if failure != "" || m.expired(time.Now()) {
+		t.Skip("too slow to see the release before it expired")
+	}
+	time.Sleep(time.Until(soon) + 10*time.Millisecond)
+	later := time.Now().Add(time.Hour)
+	if _, err = f.a.s.setExpiryConfirmed(v.Token, &later, nil, &snapshot); !errors.Is(err, errConfirmationChanged) {
+		t.Fatal(err)
+	}
 }
 
 // The approved release state is checked again under the store lock.

@@ -307,8 +307,17 @@ await run("ui_releases", {
     await panel.frame.selectOption("#sort", "largest");
     assert.deepEqual(await names(panel), ["Bravo", "gamma-site", "Alpha", "Echo", "report.pdf"]);
     await panel.frame.selectOption("#sort", "expiring");
-    // Expired (-1d) first, then 1.5d, 3d, 20d, never last.
-    assert.deepEqual(await names(panel), ["Echo", "gamma-site", "report.pdf", "Bravo", "Alpha"]);
+    // 1.5d, 3d, 20d, then expired (-1d), never last.
+    assert.deepEqual(await names(panel), ["gamma-site", "report.pdf", "Bravo", "Echo", "Alpha"]);
+    // Kept releases that expired long ago never push the next to expire down.
+    await panel.toolResult(listResult([
+      view(1, { label: "never", after_expiry: "keep" }),
+      view(2, { label: "long gone", after_expiry: "keep", expired: true, expires_at: iso(-90) }),
+      view(3, { label: "just gone", after_expiry: "keep", expired: true, expires_at: iso(-1) }),
+      view(4, { label: "next", after_expiry: "keep", expires_at: iso(2) }),
+    ], { expired_count: 2, expired_bytes: 2005 }));
+    assert.deepEqual(await names(panel), ["next", "just gone", "long gone", "never"]);
+    await panel.toolResult(listResult(sample()));
     await panel.frame.selectOption("#sort", "newest");
     assert.deepEqual(await names(panel), ["report.pdf", "Bravo", "Alpha", "Echo", "gamma-site"]);
     await finish(panel);

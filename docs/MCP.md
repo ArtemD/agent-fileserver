@@ -642,7 +642,7 @@ keys and open the dashboard from the tool call.
 | Resource | Shown for | Content |
 |---|---|---|
 | `ui://agent-fileserver/release.html` | `publish_files`, `publish_archive`, `release_info`, `set_expiry`, `set_password`, `remove_password` | Release card: link with copy and open, access, size, dates, and expiry with what happens then. *Keep 30 days*, *1 year* and *forever* buttons call `set_expiry`; a button shows only if it would make the shown expiry later. An expired release shows *Restore for 30 days*, *Restore for 1 year* and *Restore forever* instead, which send `after_expiry: "keep"`. The card has no delete button |
-| `ui://agent-fileserver/releases.html` | `list_releases` | Dashboard: totals with the number and size of expired releases, filter, sort by newest, largest or expiring; per row what happens at expiry, open, copy, keep forever (`set_expiry` with 0) or, once expired, *Restore 30 days* (`set_expiry` with 30 and `after_expiry: "keep"`), and delete (`delete_release`, after a confirming second press); below 700px wide each row is a stacked card. It says when the list is incomplete, and a release with unknown access offers only delete |
+| `ui://agent-fileserver/releases.html` | `list_releases` | Dashboard: totals with the number and size of expired releases, filter, sort by newest, largest or expiring (the next to expire first, then expired, then never); per row what happens at expiry, open, copy, keep forever (`set_expiry` with 0) or, once expired, *Restore 30 days* (`set_expiry` with 30 and `after_expiry: "keep"`), and delete (`delete_release`, after a confirming second press); below 700px wide each row is a stacked card. It says when the list is incomplete, and a release with unknown access offers only delete |
 | `ui://agent-fileserver/upload.html` | `upload_from_computer` | Upload panel: the user drops or picks a file, the panel hashes it with SHA-256, calls `begin_upload` with the tool's options, sends the bytes with `PUT /_upload` and a progress bar, shows the release and tells the agent the URL. With `token` it says it replaces the content and whether access changes. It warns *Deleted when it expires* before the upload when that applies, and passes `after_expiry` to `begin_upload` only if the tool call set it |
 
 The resources carry `_meta.ui` with `prefersBorder` and the `clipboardWrite`
@@ -743,7 +743,7 @@ changes nothing. Then:
    (never its value), a new expiry, after-expiry choice or label will be set,
    and that links stay under `/TOKEN/` while the exact page or file link can
    change. If the release keeps a date on which it is deleted, it names that
-   date. For `set_expiry` it says when the release will be deleted, and that
+   date, and if the release has expired, it says that its link works again. For `set_expiry` it says when the release will be deleted, and that
    an expired link works again until then; with `expires_in_days: 0`, that it is
    deleted if a date is set later, and that an expired link works again with no
    end date. The form
@@ -757,7 +757,7 @@ changes nothing. Then:
 
 `requestState` is valid for 10 minutes, for that key, tool and exact action.
 For all four confirmed actions it binds the release snapshot, including its
-active content revision and access policy. For an update it also binds every
+active content revision, access policy and whether it has expired. For an update it also binds every
 typed update argument and the submitted content bytes or ticket digest; for
 `set_expiry`, the days and the choice. The
 server checks this snapshot again under its publisher lock only for an action

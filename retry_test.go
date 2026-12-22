@@ -405,7 +405,8 @@ func TestUpdatePromptNamesWhatChanges(t *testing.T) {
 		{map[string]any{"expires_in_days": 30, "after_expiry": "delete"}, "It will be deleted automatically in 30 days."},
 		{map[string]any{"after_expiry": "delete"}, "It will be deleted permanently when it expires."},
 		{map[string]any{"after_expiry": "keep"}, "It will be kept when it expires."},
-		{map[string]any{"expires_in_days": 0, "after_expiry": "delete"}, "It will never expire. It will be deleted permanently when it expires."},
+		{map[string]any{"expires_in_days": 0, "after_expiry": "delete"}, "It will never expire. If an expiry date is set later, it will be deleted permanently on that date."},
+		{map[string]any{"expires_in_days": 0, "after_expiry": "keep"}, "It will never expire. If an expiry date is set later, it will be kept after that date."},
 		{map[string]any{"label": "Final\u202e   report"}, `The label becomes "Final report".`},
 	} {
 		m := ask(c.extra)
@@ -439,6 +440,17 @@ func TestUpdatePromptNamesWhatChanges(t *testing.T) {
 	for _, extra := range []map[string]any{{"after_expiry": "keep"}, {"expires_in_days": 0}, {"expires_in_days": 5}} {
 		if m := ask(extra); strings.Contains(m, "2100-03-04") {
 			t.Errorf("%v names a date that no longer applies: %s", extra, m)
+		}
+	}
+	// An update that opens an expired link again says so, and only then.
+	const reopened = "It has expired, so its link works again."
+	if m := ask(map[string]any{"expires_in_days": 5}); strings.Contains(m, reopened) {
+		t.Errorf("live release: %s", m)
+	}
+	expire(t, f, v.Token)
+	for _, days := range []int{0, 5} {
+		if m := ask(map[string]any{"expires_in_days": days}); !strings.Contains(m, reopened) {
+			t.Errorf("expired release, %d days: %s", days, m)
 		}
 	}
 }

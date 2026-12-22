@@ -216,8 +216,10 @@ release expire sooner than a day, so the ordinary live tests cannot set one up.
 releases set to `delete` (any other stored value keeps), also when the choice
 changes just before the deletion; the server default applies to new releases
 only, and updates and `set_expiry` keep a release's choice; a kept release comes
-back with the same URL, content and password; `set_expiry` refuses to revive one
-with an unreadable access policy; every view carries the fields and no
+back with the same URL, content and password; `set_expiry` and updates refuse to
+revive one with an unreadable access policy, and report success only once the
+change is durable, also when several run at once; an approval ends when the
+release expires; every view carries the fields and no
 idempotency record does; list totals, notices, invalid values, the upload panel
 result, the confirmation of `set_expiry` with `delete`, and `serve` refusing an
 unclear `FSERVER_AFTER_EXPIRY`. With `FSERVER_TEST_CADDY_BIN`,
