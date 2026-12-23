@@ -170,6 +170,8 @@
 
   // The server refuses control characters, which pages and pasted text can have.
   function clean(s) { return s.replace(/(?![\n\t])\p{Cc}/gu, "").trim(); }
+  // A name is one line, so a pasted tab becomes a space.
+  function cleanName(s) { return clean(s).replace(/[\n\t]+/g, " "); }
 
   // quoteOf is the first 200 characters of an element's text, spaces collapsed.
   function quoteOf(node) {
@@ -781,7 +783,7 @@
     // change it), so a comment the server already has is found, not refused.
     async function send() {
       var picture = image; // taken before the first await
-      var body = { id: draft.id, name: clean(name.value), text: clean(text.value), page: draft.page };
+      var body = { id: draft.id, name: cleanName(name.value), text: clean(text.value), page: draft.page };
       if (parent) {
         body.parent = parent;
         body.page = byId[parent] ? byId[parent].page : currentPage();
@@ -805,7 +807,7 @@
       if (busy || preparing || stopped) { return; }
       if (!clean(name.value)) { say("Enter your name."); name.focus(); return; }
       if (!clean(text.value)) { say("Write a comment."); text.focus(); return; }
-      stored(clean(name.value));
+      stored(cleanName(name.value));
       say("");
       busy = true;
       name.readOnly = text.readOnly = true;

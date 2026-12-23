@@ -217,7 +217,7 @@ function invalid(c, state) {
   const str = (v, min, max) => typeof v === "string" && v.length >= min && v.length <= max && !/(?![\n\t])\p{Cc}/u.test(v);
   if (!only(c, ["id", "parent", "name", "text", "page", "anchor", "viewport", "screenshot"])) return "fields";
   if (!ID.test(c.id)) return "id";
-  if (!str(c.name, 1, 80)) return "name";
+  if (!str(c.name, 1, 80) || /\p{Cc}/u.test(c.name)) return "name";
   if (!str(c.text, 1, 4000)) return "text";
   if (typeof c.page !== "string" || Buffer.byteLength(c.page) > 1024) return "page";
   if ("parent" in c) {
@@ -569,11 +569,11 @@ const cases = {
     await ready(page, site);
     await page.evaluate(() => { document.querySelector("#intro").textContent = "A\u0002 calm\u000b page"; });
     await commentOn(page, "#intro");
-    await fill(page, "A\u0007da", "One\u000b line\nand\u0000 two");
+    await fill(page, "A\u0007da\tLovelace", "One\u000b line\nand\u0000 two");
     await button(page, "Post").click();
     await seen(sheet(page).getByRole("heading", { name: "Comment 1" }));
     const [sent] = site.posts();
-    assert.deepEqual([sent.name, sent.text, sent.anchor.quote], ["Ada", "One line\nand two", "A calm page"]);
+    assert.deepEqual([sent.name, sent.text, sent.anchor.quote], ["Ada Lovelace", "One line\nand two", "A calm page"]);
     await button(page, "Close comments").click();
     await seen(pin(page, 1));
   }),

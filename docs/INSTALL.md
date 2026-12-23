@@ -529,6 +529,8 @@ What changes:
   that has one cannot turn comments on, and that path is no longer served as a
   file.
 - Agents get six new [comment tools](MCP.md#comments).
+- `remove_password` is refused while a release has comments on. Clients call
+  `set_comments` with `enabled: false` first; the stored comments are kept.
 
 1. **If you do not want comments on new releases,** add this line to `.env`
    **before** upgrading:
