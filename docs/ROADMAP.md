@@ -22,7 +22,7 @@ decides what moves up.
 - [#126](https://github.com/ArtemD/agent-fileserver/issues/126): a test that depends
   on machine speed, a wrong count and an unexplained log line.
 - [#127](https://github.com/ArtemD/agent-fileserver/issues/127): deployment paths
-  that CI validates but nobody has run on a real stack.
+  and manual checks that nobody has run on a real stack or phone.
 
 ## Delivery milestones
 
