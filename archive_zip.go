@@ -25,7 +25,7 @@ func isZIPMagic(b []byte) bool {
 
 var zipLE = binary.LittleEndian
 
-// zipDirectoryLimit is the same metadata budget as for tar. No archive has more
+// zipDirectoryLimit is the allowance that tar has for metadata. No ZIP has more
 // than 65534 entries, so a higher setting does not raise it further.
 func zipDirectoryLimit(maxEntries int) int64 {
 	return int64(min(maxEntries, 65534))*2048 + 1<<20

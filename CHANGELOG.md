@@ -16,8 +16,8 @@ Each release on GitHub also lists every commit and the issues it closed.
 
 - A ZIP whose file list (names, extra fields and comments) is larger than 2 KiB
   for each allowed entry plus 1 MiB is refused with `upload or archive limit
-  exceeded`. Such a file could use about twice its own size in memory. Tar
-  archives already had this limit (GHSA-f2pc-486j-8gxw).
+  exceeded`. Such a file could use about twice its own size in memory
+  (GHSA-f2pc-486j-8gxw).
 
 ## [0.17.0] - 2026-12-22
 

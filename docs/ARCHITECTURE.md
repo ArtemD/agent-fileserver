@@ -87,8 +87,9 @@ violations are rejected. The ZIP entry limit is checked before the archive is
 opened, on the same directory record the standard library reads; a file where
 the two could differ is refused. So is a ZIP whose directory (names, extra
 fields and comments) is larger than 2 KiB for each allowed entry plus 1 MiB,
-because the library keeps all of it in memory. Tar metadata has the same budget. Known harmless Mac packaging metadata is the only
-documented omission; secrets are rejected, not silently removed. Only the
+because the library keeps all of it in memory. Tar is read as a stream, with the
+same allowance for metadata on top of the extraction limit. Known harmless Mac
+packaging metadata is the only documented omission; secrets are rejected, not silently removed. Only the
 standard library's tar, gzip and ZIP/deflate readers parse uploads. Other
 containers (xz, zstd, bzip2, 7z, rar, lzip, lz4) are named from their first
 bytes after tar parsing has already failed, and refused; no extra decoder or
