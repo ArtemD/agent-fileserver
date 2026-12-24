@@ -132,7 +132,8 @@ covers its rules, including the repository lookup against a fake `gh` that
 refuses anything but that REST call.
 
 Go tests cover safe publication, policies/credentials, replay/recovery,
-tar/ZIP layout (flat, one wrapper, `./` prefix) and traversal/type/CRC/limits,
+tar/ZIP layout (flat, one wrapper, `./` prefix) and traversal/type/CRC/limits
+(the size of a ZIP's file list included),
 that archive errors name the entry and reason, that every error has a `hint`,
 admission/privacy, stale-socket recovery and
 MCP. MCP tests use the official SDK handler: initialization, discovery, the

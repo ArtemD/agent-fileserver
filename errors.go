@@ -89,7 +89,8 @@ const (
 		"MCP tools; if you already did, report it to the server owner with request_id."
 	hintLimits = "Check server_info: max_upload_bytes is the archive size, max_extract_bytes the unpacked total and " +
 		"max_entries the file count for inline MCP publishes; the upload block holds the larger begin_upload limits. " +
-		"Remove unused files, split the site, or use begin_upload for content over the inline limits."
+		"Remove unused files, split the site, or use begin_upload for content over the inline limits. " +
+		"If the sizes and count fit, the archive has too much metadata: rebuild it without entry comments and extra fields (zip -X)."
 	hintDisk = "The server is low on free disk space or inodes (server_info shows the disk block: available_bytes, " +
 		"largest_file_upload_bytes and largest_archive_upload_bytes say what fits now). " +
 		"Your request is fine. Ask the server owner to free space, or ask the user which releases to delete with delete_release " +

@@ -1270,7 +1270,9 @@ budgets cover the entire JSON-RPC envelope: depth 64, every array 5,000 items,
 
 Configure ticket uploads with `FSERVER_MAX_UPLOAD_BYTES`,
 `FSERVER_MAX_EXTRACT_BYTES` and `FSERVER_MAX_ENTRIES`; see [installation](INSTALL.md). ZIP is limited to
-65,534 entries whatever the setting, because ZIP64 is not supported. An upload
+65,534 entries whatever the setting, because ZIP64 is not supported. The file
+list inside an archive (names, extra fields and comments) may take 2 KiB for
+each allowed entry plus 1 MiB. An upload
 needs free disk above the 2 GiB reserve: about the upload size plus four times
 the extract limit for archives, or five times the size for a single file;
 otherwise the `PUT` fails with 507. The upload path streams to disk and does not

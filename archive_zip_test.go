@@ -428,6 +428,61 @@ func TestZIPLimits(t *testing.T) {
 	})
 }
 
+// Long comments fill the directory to the given size, within the entry limit.
+func zipWithDirectory(t *testing.T, size int64) []byte {
+	t.Helper()
+	var b bytes.Buffer
+	w := zip.NewWriter(&b)
+	for i := 0; size > 0; i++ {
+		h := &zip.FileHeader{Name: fmt.Sprintf("f%05d", i), Method: zip.Store}
+		record := int64(46 + len(h.Name))
+		comment := min(size-record, 65535)
+		if rest := size - record - comment; rest > 0 && rest < record {
+			comment -= record // leave room for the last record
+		}
+		h.Comment = strings.Repeat("c", int(comment))
+		if _, err := w.CreateRaw(h); err != nil {
+			t.Fatal(err)
+		}
+		size -= record + comment
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return b.Bytes()
+}
+
+func TestZIPDirectorySizeLimit(t *testing.T) {
+	cfg := archiveTestConfig()
+	limit := int64(cfg.MaxEntries)*2048 + 1<<20
+	for _, delta := range []int64{0, 1} {
+		b := zipWithDirectory(t, limit+delta)
+		z, err := zip.NewReader(bytes.NewReader(b), int64(len(b)))
+		if err != nil || len(z.File) >= cfg.MaxEntries {
+			t.Fatalf("fixture: %d entries, %v", len(z.File), err)
+		}
+		if got := int64(zipLE.Uint32(b[len(b)-10:])); got != limit+delta {
+			t.Fatalf("fixture: directory of %d bytes, want %d", got, limit+delta)
+		}
+		_, _, err = unzipTest(t, b, cfg)
+		if delta == 0 && err != nil || delta > 0 && !errors.Is(err, errArchiveLimit) {
+			t.Fatalf("directory at limit%+d: %v", delta, err)
+		}
+	}
+	// The size alone decides, before any record is read: these directories are
+	// zeros, which are malformed once they are looked at. No entry setting
+	// raises the limit above that of the most entries a ZIP can have.
+	for entries, limit := range map[int]int64{1: 2048 + 1<<20, 50000: 50000*2048 + 1<<20, 1000000: 65534*2048 + 1<<20} {
+		for delta, want := range map[int64]error{0: errUnsafeArchive, 1: errArchiveLimit} {
+			size := limit + delta
+			r := sparseEnd{size: size + 22, tail: endRecord(1, uint32(size), 0, 0)}
+			if _, _, err := zipDirectory(r, r.size, entries); !errors.Is(err, want) {
+				t.Fatalf("%d entries, limit%+d: %v", entries, delta, err)
+			}
+		}
+	}
+}
+
 func TestZIPMetadataCRCAndSecrets(t *testing.T) {
 	for _, name := range []string{".DS_Store", "._index.html", "Icon\r", "__MACOSX/._index.html"} {
 		t.Run(fmt.Sprintf("crc-%q", name), func(t *testing.T) {
