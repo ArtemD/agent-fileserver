@@ -25,6 +25,12 @@ func isZIPMagic(b []byte) bool {
 
 var zipLE = binary.LittleEndian
 
+// zipDirectoryLimit is the allowance that tar has for metadata. No ZIP has more
+// than 65534 entries, so a higher setting does not raise it further.
+func zipDirectoryLimit(maxEntries int) int64 {
+	return int64(min(maxEntries, 65534))*2048 + 1<<20
+}
+
 type zipContextReaderAt struct {
 	ctx context.Context
 	r   io.ReaderAt
@@ -71,6 +77,10 @@ func zipDirectory(r io.ReaderAt, size int64, maxEntries int) (int64, []int64, er
 	}
 	start := int64(zipLE.Uint32(end[16:]))
 	length := int64(zipLE.Uint32(end[12:]))
+	// archive/zip keeps the whole directory, with names and comments twice.
+	if length > zipDirectoryLimit(maxEntries) {
+		return 0, nil, errArchiveLimit
+	}
 	stop := size - n + int64(e)
 	if start+length != stop {
 		return 0, nil, errUnsafeArchive

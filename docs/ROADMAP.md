@@ -23,6 +23,8 @@ decides what moves up.
   on machine speed, a wrong count and an unexplained log line.
 - [#127](https://github.com/ArtemD/agent-fileserver/issues/127): deployment paths
   and manual checks that nobody has run on a real stack or phone.
+- [#132](https://github.com/ArtemD/agent-fileserver/issues/132): write tar entries
+  through `os.Root`, as ZIP does.
 
 ## Delivery milestones
 

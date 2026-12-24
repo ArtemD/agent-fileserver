@@ -10,6 +10,15 @@ Each release on GitHub also lists every commit and the issues it closed.
 
 ## [Unreleased]
 
+## [0.17.1] - 2026-12-24
+
+### Security
+
+- A ZIP whose file list (names, extra fields and comments) is larger than 2 KiB
+  for each allowed entry plus 1 MiB is refused with `upload or archive limit
+  exceeded`. Such a file could use about twice its own size in memory
+  (GHSA-f2pc-486j-8gxw).
+
 ## [0.17.0] - 2026-12-22
 
 ### Added
@@ -573,7 +582,8 @@ Each release on GitHub also lists every commit and the issues it closed.
   passwords, per-agent keys administered from the host, and hardened
   containers.
 
-[Unreleased]: https://github.com/ArtemD/agent-fileserver/compare/v0.17.0...HEAD
+[Unreleased]: https://github.com/ArtemD/agent-fileserver/compare/v0.17.1...HEAD
+[0.17.1]: https://github.com/ArtemD/agent-fileserver/compare/v0.17.0...v0.17.1
 [0.17.0]: https://github.com/ArtemD/agent-fileserver/compare/v0.16.0...v0.17.0
 [0.16.0]: https://github.com/ArtemD/agent-fileserver/compare/v0.15.0...v0.16.0
 [0.15.0]: https://github.com/ArtemD/agent-fileserver/compare/v0.14.0...v0.15.0

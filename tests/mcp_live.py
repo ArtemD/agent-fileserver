@@ -893,6 +893,20 @@ class MCPLive(unittest.TestCase):
         check(error["error"] == "unsupported archive format", "xz error string mismatch")
         check("detected xz" in error.get("reason", ""), "xz was not named in the reason")
 
+    def test_22_zip_directory_size_is_limited(self):
+        # GHSA-f2pc-486j-8gxw: few entries and no data, but a file list over the
+        # inline limit of 5,000 entries * 2 KiB + 1 MiB, made of long comments.
+        packed = io.BytesIO()
+        with zipfile.ZipFile(packed, "w") as archive:
+            for i in range(180):
+                entry = zipfile.ZipInfo(f"f{i:03}.txt")
+                entry.comment = b"c" * 65535
+                archive.writestr(entry, b"")
+        error = self.tool_error("publish_archive", {
+            "label": self.tag + "-zip-list", "idempotency_key": secrets.token_urlsafe(24),
+            "archive_base64": base64.b64encode(packed.getvalue()).decode()})
+        check(error["error"] == "upload or archive limit exceeded", "ZIP file list limit error string mismatch")
+
     def test_23_single_index_html_is_a_page(self):
         # Issue #13: a lone index.html is a one-page site served at the root.
         path = self.write_fixture("index.html", HTML)
